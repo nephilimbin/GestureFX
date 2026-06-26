@@ -23,6 +23,7 @@ const effect = new RippleEffect();
 let effectReady = false;
 
 let lastVideoTime = -1;
+let prevTips = null; // 上一帧五指尖（镜像后坐标），用于帧间速度计算；丢检测时保留不清空
 let fpsTime = performance.now();
 let fpsFrames = 0;
 let curFps = 0;
@@ -61,7 +62,7 @@ async function main() {
     statusEl.textContent = "加载手部识别模型…";
     await tracker.init();
     await startCamera();
-    statusEl.textContent = "已就绪 · 移动食指";
+    statusEl.textContent = "已就绪 · 划动手指";
     hideOverlay();
   } catch (err) {
     console.error(err);
@@ -94,20 +95,42 @@ function loop(now) {
   resize();
 
   // 仅在新视频帧时检测，避免对同一帧重复推理
-  let detection = { active: false, x: 0, y: 0, landmarks: null };
+  let detection = { active: false, fingertips: [], landmarks: null };
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     detection = tracker.detect(video, now);
   }
 
-  // 坐标镜像：MediaPipe 基于原始未镜像 video，显示空间需翻转 x
-  const nx = detection.active ? 1 - detection.x : 0;
-  const ny = detection.active ? detection.y : 0;
-  effect.onPointer(nx, ny, detection.active);
+  // 构造带速度的指尖列表：镜像 x 到显示空间，speed 为本帧归一化移动距离
+  const tips = [];
+  if (detection.active && detection.fingertips.length) {
+    const ft = detection.fingertips;
+    for (let i = 0; i < ft.length; i++) {
+      const nx = 1 - ft[i].x;
+      const ny = ft[i].y;
+      let speed = 0;
+      if (prevTips && prevTips[i]) {
+        speed = Math.hypot(nx - prevTips[i].x, ny - prevTips[i].y);
+        // 瞬移（手离开画面再从别处回来）不计为划动，避免一次巨型波纹
+        if (speed > 0.3) speed = 0;
+      }
+      tips.push({ x: nx, y: ny, speed });
+    }
+    prevTips = tips.map((t) => ({ x: t.x, y: t.y }));
+  }
+  // 关键：丢检测时不清空 prevTips，让恢复检测后的速度计算保持连续
+
+  effect.onPointers(tips);
   effect.render(now);
 
   drawDebug(detection);
-  statusEl.textContent = `${detection.active ? "追踪中" : "未检测"} · ${curFps}fps`;
+  if (detection.active) {
+    let mx = 0;
+    for (const t of tips) if (t.speed > mx) mx = t.speed;
+    statusEl.textContent = `追踪中 指尖${tips.length} 最大速${mx.toFixed(3)} · ${curFps}fps`;
+  } else {
+    statusEl.textContent = `未检测 · ${curFps}fps`;
+  }
 
   requestAnimationFrame(loop);
 }
@@ -122,7 +145,10 @@ const HAND_CONNECTIONS = [
   [0, 17],
 ];
 
-// 调试窗：绘制摄像头画面 + 手部骨架 + 食指尖高亮（canvas 用 CSS 镜像，故画原始坐标）
+// 五个指尖索引集合（调试窗高亮）
+const FINGERTIP_SET = new Set([4, 8, 12, 16, 20]);
+
+// 调试窗：绘制摄像头画面 + 手部骨架 + 五指尖高亮（canvas 用 CSS 镜像，故画原始坐标）
 function drawDebug(detection) {
   const w = debugCanvas.width;
   const h = debugCanvas.height;
@@ -140,9 +166,10 @@ function drawDebug(detection) {
     dctx.stroke();
   }
   for (let i = 0; i < lm.length; i++) {
+    const isTip = FINGERTIP_SET.has(i);
     dctx.beginPath();
-    dctx.arc(lm[i].x * w, lm[i].y * h, i === 8 ? 5 : 3, 0, Math.PI * 2);
-    dctx.fillStyle = i === 8 ? "#ff3030" : "#ffd000";
+    dctx.arc(lm[i].x * w, lm[i].y * h, isTip ? 5 : 3, 0, Math.PI * 2);
+    dctx.fillStyle = isTip ? "#ff3030" : "#ffd000";
     dctx.fill();
   }
 }

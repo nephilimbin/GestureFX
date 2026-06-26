@@ -1,5 +1,6 @@
 // 水波纹效果：CPU 高度图物理（Hugo Elias 经典水波算法）+ WebGL 折射 shader
-// 摄像头画面作为水面背景，食指尖注入波源，画面被折射扭曲并带高光/暗角。
+// 摄像头画面作为水面背景，移动的指尖注入波源，画面被折射扭曲并带高光/暗角。
+// 静止指尖不注入，波纹随划过产生、随后自然衰减。
 import { Effect } from "./base.js";
 
 // 网格分辨率上限，避免高 DPI 大屏下 CPU 物理过重
@@ -54,16 +55,18 @@ void main() {
 
 export class RippleEffect extends Effect {
   /**
-   * @param {{ gridScale?: number, damping?: number, strength?: number, radius?: number, refract?: number, specular?: number }} opts
+   * @param {{ gridScale?: number, damping?: number, strength?: number, radius?: number, refract?: number, specular?: number, movementThreshold?: number, speedScale?: number }} opts
    */
   constructor(opts = {}) {
     super();
     this._gridScale = opts.gridScale ?? 0.3; // 网格密度（相对画布尺寸）
     this._damping = opts.damping ?? 0.985; // 每帧衰减
-    this._strength = opts.strength ?? 0.5; // 单次波源强度
+    this._strength = opts.strength ?? 0.5; // 单次波源基础强度
     this._radius = opts.radius ?? 3; // 波源半径（网格单位）
     this._refract = opts.refract ?? 0.2; // 折射扭曲强度
     this._specular = opts.specular ?? 0.35; // 高光强度
+    this._movementThreshold = opts.movementThreshold ?? 0.0015; // 低于此移动量不产生波纹（滤抖动）
+    this._speedScale = opts.speedScale ?? 25; // 移动速度 → 波纹强度倍率
   }
 
   init(gl, video, canvas) {
@@ -148,10 +151,13 @@ export class RippleEffect extends Effect {
     gl.uniform2f(this._uHeightPx, gw, gh);
   }
 
-  // 基线逻辑：检测到手即持续注入波源（手不动也会有波纹）
-  onPointer(nx, ny, active) {
-    if (!active) return;
-    this._inject(nx, ny, this._strength);
+  // 仅对移动中的指尖注入波源：速度越高波纹越强，静止不注入
+  onPointers(tips) {
+    for (const t of tips) {
+      if (t.speed < this._movementThreshold) continue;
+      const intensity = Math.min(t.speed * this._speedScale, 1.0) * this._strength;
+      this._inject(t.x, t.y, intensity);
+    }
   }
 
   // 在归一化坐标 (nx, ny) 处向高度图注入一个圆形脉冲
