@@ -67,6 +67,7 @@ export class RippleEffect extends Effect {
     this._specular = opts.specular ?? 0.35; // 高光强度
     this._movementThreshold = opts.movementThreshold ?? 0.0015; // 低于此移动量不产生波纹（滤抖动）
     this._speedScale = opts.speedScale ?? 25; // 移动速度 → 波纹强度倍率
+    this._calming = false; // 无指尖时为 true，加速衰减残留波纹
   }
 
   init(gl, video, canvas) {
@@ -151,8 +152,10 @@ export class RippleEffect extends Effect {
     gl.uniform2f(this._uHeightPx, gw, gh);
   }
 
-  // 仅对移动中的指尖注入波源：速度越高波纹越强，静止不注入
+  // 仅对移动中的指尖注入波源：速度越高波纹越强，静止不注入。
+  // 无指尖时进入「快速平静」模式，让残留波纹迅速消散，避免无手时仍有波纹。
   onPointers(tips) {
+    this._calming = tips.length === 0;
     for (const t of tips) {
       if (t.speed < this._movementThreshold) continue;
       const intensity = Math.min(t.speed * this._speedScale, 1.0) * this._strength;
@@ -199,7 +202,8 @@ export class RippleEffect extends Effect {
     const gh = this._gridH;
     const cur = this._cur;
     const prev = this._prev;
-    const damping = this._damping;
+    // 无手时用更激进的衰减，让残留波快速平静
+    const damping = this._calming ? 0.9 : this._damping;
     for (let y = 1; y < gh - 1; y++) {
       const row = y * gw;
       for (let x = 1; x < gw - 1; x++) {

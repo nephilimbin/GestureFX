@@ -33,6 +33,16 @@
   <!-- 摄像头数据源（隐藏，不显示原始画面，水面已由 WebGL 渲染） -->
   <video id="cam" playsinline muted></video>
 
+  <!-- 左下角日志面板（实时显示 + 导出 .log 文件，便于排查） -->
+  <div id="log-panel">
+    <div id="log-header">
+      <span id="log-title">日志</span>
+      <button id="log-export" type="button">导出 .log</button>
+      <button id="log-clear" type="button">清空</button>
+    </div>
+    <div id="log-list"></div>
+  </div>
+
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

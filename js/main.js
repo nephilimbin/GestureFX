@@ -1,6 +1,7 @@
-// 主控：摄像头初始化、WebGL 上下文、HandTracker + RippleEffect 装配、主循环、坐标镜像、调试窗
+// 主控：摄像头、WebGL、HandTracker + RippleEffect、主循环、坐标镜像、调试窗、日志
 import { HandTracker } from "./hand-tracker.js";
 import { RippleEffect } from "./effects/ripple.js";
+import * as logger from "./logger.js";
 
 const stage = document.getElementById("stage");
 const video = document.getElementById("cam");
@@ -10,8 +11,14 @@ const statusEl = document.getElementById("status");
 const debugCanvas = document.getElementById("debug-canvas");
 const dctx = debugCanvas.getContext("2d");
 
+// 日志面板：绑定列表容器 + 导出/清空按钮
+logger.initLogger({ list: document.getElementById("log-list") });
+document.getElementById("log-export").addEventListener("click", () => logger.exportLog());
+document.getElementById("log-clear").addEventListener("click", () => logger.clearLog());
+
 const gl = stage.getContext("webgl", { antialias: false, alpha: false });
 if (!gl) {
+  logger.error("WebGL 不可用");
   showOverlay("当前浏览器不支持 WebGL，请换 Chrome / Safari 最新版");
   throw new Error("WebGL not supported");
 }
@@ -27,6 +34,14 @@ let prevTips = null; // 上一帧五指尖（镜像后坐标），用于帧间�
 let fpsTime = performance.now();
 let fpsFrames = 0;
 let curFps = 0;
+
+// 心跳统计：每秒汇总一次，用于排查「无手却有波」等问题
+let lastActive = null;
+let hbStart = performance.now();
+let hbFrames = 0;
+let hbActiveFrames = 0;
+let hbMaxSpeed = 0;
+let hbInjectTips = 0;
 
 function showOverlay(msg) {
   overlayMsg.textContent = msg;
@@ -55,17 +70,20 @@ async function startCamera() {
   });
   video.srcObject = stream;
   await video.play();
+  logger.info(`摄像头就绪 ${video.videoWidth}x${video.videoHeight}`);
 }
 
 async function main() {
+  logger.info("启动 GestureFX");
   try {
     statusEl.textContent = "加载手部识别模型…";
     await tracker.init();
+    logger.info("手部识别模型加载完成");
     await startCamera();
     statusEl.textContent = "已就绪 · 划动手指";
     hideOverlay();
   } catch (err) {
-    console.error(err);
+    logger.error("初始化失败: " + (err && err.message ? err.message : err));
     const msg =
       err && err.name === "NotAllowedError"
         ? "摄像头权限被拒绝，请在浏览器设置中允许后刷新"
@@ -122,6 +140,31 @@ function loop(now) {
 
   effect.onPointers(tips);
   effect.render(now);
+
+  // —— 日志心跳：统计本秒的活跃率、最大速度、注入指尖数 ——
+  hbFrames++;
+  if (detection.active) {
+    hbActiveFrames++;
+    for (const t of tips) {
+      if (t.speed > hbMaxSpeed) hbMaxSpeed = t.speed;
+      if (t.speed > 0.0015) hbInjectTips++;
+    }
+  }
+  if (detection.active !== lastActive) {
+    logger.info(detection.active ? ">> 检测到手" : "<< 丢失手");
+    lastActive = detection.active;
+  }
+  if (now - hbStart >= 1000) {
+    const rate = hbFrames ? Math.round((hbActiveFrames / hbFrames) * 100) : 0;
+    logger.info(
+      `心跳 ${curFps}fps 活跃${rate}% 最大速${hbMaxSpeed.toFixed(4)} 注入指尖${hbInjectTips}`,
+    );
+    hbStart = now;
+    hbFrames = 0;
+    hbActiveFrames = 0;
+    hbMaxSpeed = 0;
+    hbInjectTips = 0;
+  }
 
   drawDebug(detection);
   if (detection.active) {
