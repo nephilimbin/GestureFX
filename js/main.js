@@ -35,10 +35,10 @@ let fpsTime = performance.now();
 let fpsFrames = 0;
 let curFps = 0;
 
-// active 的 EMA 平滑：过滤偶发误检/单帧闪烁，只有持续检测到才认为真有手
-const SMOOTH_ALPHA = 0.3; // EMA 系数
-const SMOOTH_ON = 0.4; // activeConf 达到此值才认为有手（EMA 稳态≈raw 检测率）
-let activeConf = 0;
+// active 保持（hold）：检测到手后保持一段时间「有手」状态，
+// 让稀疏检测（demo 下识别率低）也能维持连贯追踪；代价是无手时偶发误检会短暂注入
+const HOLD_FRAMES = 30; // 保持帧数（约 0.5 秒@60fps）
+let activeHold = 0;
 let smoothActive = false;
 let lastSmoothActive = false;
 
@@ -126,9 +126,13 @@ function loop(now) {
     detection = tracker.detect(video, now);
   }
 
-  // EMA 平滑 active：单帧误检不会让 activeConf 立刻过阈值
-  activeConf = activeConf * (1 - SMOOTH_ALPHA) + (detection.active ? SMOOTH_ALPHA : 0);
-  smoothActive = activeConf >= SMOOTH_ON;
+  // hold：检测到则刷新保持期，否则递减；保持期内认为有手，保证稀疏检测下的连贯性
+  if (detection.active) {
+    activeHold = HOLD_FRAMES;
+  } else if (activeHold > 0) {
+    activeHold--;
+  }
+  smoothActive = activeHold > 0;
 
   // 构造带速度的指尖列表：镜像 x 到显示空间，speed 为本帧归一化移动距离
   const tips = [];
