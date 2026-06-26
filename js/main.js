@@ -36,15 +36,17 @@ let fpsFrames = 0;
 let curFps = 0;
 
 // active 的 EMA 平滑：过滤偶发误检/单帧闪烁，只有持续检测到才认为真有手
-const SMOOTH_ALPHA = 0.3;
-let activeConf = 0; // active 的指数移动平均 [0,1]
+const SMOOTH_ALPHA = 0.3; // EMA 系数
+const SMOOTH_ON = 0.4; // activeConf 达到此值才认为有手（EMA 稳态≈raw 检测率）
+let activeConf = 0;
 let smoothActive = false;
 let lastSmoothActive = false;
 
-// 心跳统计：每秒汇总一次，用于排查「无手却有波」等问题
+// 心跳统计：每秒汇总，raw 与平滑双指标，便于调参
 let hbStart = performance.now();
 let hbFrames = 0;
-let hbActiveFrames = 0;
+let hbRawActiveFrames = 0; // 原始检测到手 的帧数
+let hbActiveFrames = 0; // 平滑后判定有手 的帧数
 let hbMaxSpeed = 0;
 let hbInjectTips = 0;
 
@@ -124,9 +126,9 @@ function loop(now) {
     detection = tracker.detect(video, now);
   }
 
-  // EMA 平滑 active：单帧误检（无手判成有手）不会让 activeConf 立刻过 0.5
+  // EMA 平滑 active：单帧误检不会让 activeConf 立刻过阈值
   activeConf = activeConf * (1 - SMOOTH_ALPHA) + (detection.active ? SMOOTH_ALPHA : 0);
-  smoothActive = activeConf >= 0.5;
+  smoothActive = activeConf >= SMOOTH_ON;
 
   // 构造带速度的指尖列表：镜像 x 到显示空间，speed 为本帧归一化移动距离
   const tips = [];
@@ -151,8 +153,9 @@ function loop(now) {
   effect.onPointers(smoothActive ? tips : []);
   effect.render(now);
 
-  // —— 日志心跳：统计本秒的活跃率、最大速度、注入指尖数（基于 smoothActive）——
+  // —— 心跳：同时统计 raw 与平滑活跃率，便于判断置信度/阈值是否合适 ——
   hbFrames++;
+  if (detection.active) hbRawActiveFrames++;
   if (smoothActive) {
     hbActiveFrames++;
     for (const t of tips) {
@@ -165,12 +168,14 @@ function loop(now) {
     lastSmoothActive = smoothActive;
   }
   if (now - hbStart >= 1000) {
+    const rawRate = hbFrames ? Math.round((hbRawActiveFrames / hbFrames) * 100) : 0;
     const rate = hbFrames ? Math.round((hbActiveFrames / hbFrames) * 100) : 0;
     logger.info(
-      `心跳 ${curFps}fps 活跃${rate}% 最大速${hbMaxSpeed.toFixed(4)} 注入指尖${hbInjectTips}`,
+      `心跳 ${curFps}fps raw${rawRate}% 平滑${rate}% 最大速${hbMaxSpeed.toFixed(4)} 注入${hbInjectTips}`,
     );
     hbStart = now;
     hbFrames = 0;
+    hbRawActiveFrames = 0;
     hbActiveFrames = 0;
     hbMaxSpeed = 0;
     hbInjectTips = 0;

@@ -31,10 +31,10 @@ export class HandTracker {
       baseOptions: { modelAssetPath: MODEL_URL, delegate: "GPU" },
       runningMode: "VIDEO",
       numHands: this._numHands,
-      // 置信度阈值：0.3 会把背景噪声误判成手（产生杂波），调回 0.5 减少误检
-      minHandDetectionConfidence: 0.5,
-      minHandPresenceConfidence: 0.5,
-      minTrackingConfidence: 0.5,
+      // 置信度阈值：0.3 误检严重、0.5 几乎漏检，取中间 0.4（真手与背景噪声的分界）
+      minHandDetectionConfidence: 0.4,
+      minHandPresenceConfidence: 0.4,
+      minTrackingConfidence: 0.4,
     });
   }
 
