@@ -60,7 +60,7 @@ export class RippleEffect extends Effect {
   constructor(opts = {}) {
     super();
     this._gridScale = opts.gridScale ?? 0.3; // 网格密度（相对画布尺寸）
-    this._damping = opts.damping ?? 0.985; // 每帧衰减
+    this._damping = opts.damping ?? 0.993; // 每帧衰减（值越接近 1 波纹持续越久）
     this._strength = opts.strength ?? 0.5; // 单次波源基础强度
     this._radius = opts.radius ?? 3; // 波源半径（网格单位）
     this._refract = opts.refract ?? 0.2; // 折射扭曲强度
@@ -202,8 +202,8 @@ export class RippleEffect extends Effect {
     const gh = this._gridH;
     const cur = this._cur;
     const prev = this._prev;
-    // 无手时用更激进的衰减，让残留波快速平静
-    const damping = this._calming ? 0.9 : this._damping;
+    // 无手时用稍快的衰减，让残留波缓慢消散（而非瞬间抽干）
+    const damping = this._calming ? 0.95 : this._damping;
     for (let y = 1; y < gh - 1; y++) {
       const row = y * gw;
       for (let x = 1; x < gw - 1; x++) {
