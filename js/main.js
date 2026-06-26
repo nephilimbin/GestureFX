@@ -35,8 +35,13 @@ let fpsTime = performance.now();
 let fpsFrames = 0;
 let curFps = 0;
 
+// active 的 EMA 平滑：过滤偶发误检/单帧闪烁，只有持续检测到才认为真有手
+const SMOOTH_ALPHA = 0.3;
+let activeConf = 0; // active 的指数移动平均 [0,1]
+let smoothActive = false;
+let lastSmoothActive = false;
+
 // 心跳统计：每秒汇总一次，用于排查「无手却有波」等问题
-let lastActive = null;
 let hbStart = performance.now();
 let hbFrames = 0;
 let hbActiveFrames = 0;
@@ -119,6 +124,10 @@ function loop(now) {
     detection = tracker.detect(video, now);
   }
 
+  // EMA 平滑 active：单帧误检（无手判成有手）不会让 activeConf 立刻过 0.5
+  activeConf = activeConf * (1 - SMOOTH_ALPHA) + (detection.active ? SMOOTH_ALPHA : 0);
+  smoothActive = activeConf >= 0.5;
+
   // 构造带速度的指尖列表：镜像 x 到显示空间，speed 为本帧归一化移动距离
   const tips = [];
   if (detection.active && detection.fingertips.length) {
@@ -136,23 +145,24 @@ function loop(now) {
     }
     prevTips = tips.map((t) => ({ x: t.x, y: t.y }));
   }
-  // 关键：丢检测时不清空 prevTips，让恢复检测后的速度计算保持连续
+  // 丢检测时不清空 prevTips，让恢复检测后的速度计算保持连续
 
-  effect.onPointers(tips);
+  // 仅平滑判定为「有手」时才注入，过滤误检产生的杂波；否则传空让 effect 进入 calming
+  effect.onPointers(smoothActive ? tips : []);
   effect.render(now);
 
-  // —— 日志心跳：统计本秒的活跃率、最大速度、注入指尖数 ——
+  // —— 日志心跳：统计本秒的活跃率、最大速度、注入指尖数（基于 smoothActive）——
   hbFrames++;
-  if (detection.active) {
+  if (smoothActive) {
     hbActiveFrames++;
     for (const t of tips) {
       if (t.speed > hbMaxSpeed) hbMaxSpeed = t.speed;
       if (t.speed > 0.0015) hbInjectTips++;
     }
   }
-  if (detection.active !== lastActive) {
-    logger.info(detection.active ? ">> 检测到手" : "<< 丢失手");
-    lastActive = detection.active;
+  if (smoothActive !== lastSmoothActive) {
+    logger.info(smoothActive ? ">> 检测到手" : "<< 丢失手");
+    lastSmoothActive = smoothActive;
   }
   if (now - hbStart >= 1000) {
     const rate = hbFrames ? Math.round((hbActiveFrames / hbFrames) * 100) : 0;
@@ -167,7 +177,7 @@ function loop(now) {
   }
 
   drawDebug(detection);
-  if (detection.active) {
+  if (smoothActive) {
     let mx = 0;
     for (const t of tips) if (t.speed > mx) mx = t.speed;
     statusEl.textContent = `追踪中 指尖${tips.length} 最大速${mx.toFixed(3)} · ${curFps}fps`;
