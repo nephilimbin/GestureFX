@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PIXI Cloth Mesh — 布料网格模拟</title>
+  <link rel="stylesheet" href="main.css" />
+</head>
+<body>
+  <!-- 底部署名说明 -->
+  <p class="desc">Cloth code adapted from <a href="https://codepen.io/dissimulate/details/eZxEBO/">Tearable Cloth v2</a>
+    by <a href="https://codepen.io/dissimulate/" target="_blank">dissimulate</a>. Most images from <a
+        href="http://unsplash.it" target="_blank">unsplash.it</a>.</p>
+
+  <!--
+    依赖库（顺序很重要：必须在 main.js 之前加载）：
+    - pixi.js@4.8.7：main.js 使用了 PIXI.mesh.Plane / PIXI.autoDetectRenderer / Texture.fromImage
+      等 v4 专有 API，v5+ 已改名为 PIXI.SimplePlane / Texture.from，故只能用 v4 末版 4.8.7。
+    - dat.gui@0.7.9：右上角控制面板。
+  -->
+  <script src="https://cdn.jsdelivr.net/npm/pixi.js@4.8.7/dist/pixi.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dat.gui@0.7.9/build/dat.gui.min.js"></script>
+
+  <!-- 布料模拟主逻辑 -->
+  <script src="main.js"></script>
+</body>
+</html>
