@@ -4,7 +4,8 @@ let mesh;
 let cloth;
 let spacingX = 5;
 let spacingY = 5;
-let accuracy = 1;
+let accuracy = 4;
+let tearDist = 0; // 撕裂阈值，loadTexture 里按 spacingX 设置
 
 let opts = {
   image: 'pic-4-3.png',
@@ -117,15 +118,16 @@ function loadTexture() {
     opts.pointsY = segsY + 1;
     console.log('auto mesh ' + opts.pointsX + 'x' + opts.pointsY + ' aspect ' + aspect.toFixed(2));
 
-    mesh = new PIXI.mesh.Plane(this, opts.pointsX, opts.pointsY);
-
     // 按画布等比缩放布料尺寸（图片原始像素常远大于视口）。
-    // 不能用 mesh.width/height 缩放——那会改变 mesh.scale，与每帧用全局坐标写入的
-    // vertices 冲突，导致贴图与物理线框错位、大小不一。这里只通过 spacing 控制铺开范围，
-    // mesh.scale 保持 1，贴图顶点 = 物理点坐标，两者天然对齐。
+    // 只通过 spacing 控制铺开范围，mesh.scale 保持 1，贴图顶点 = 物理点坐标。
     let scale = Math.min((canvas.width * 0.9) / this.width, (canvas.height * 0.75) / this.height);
     spacingX = (this.width * scale) / (opts.pointsX - 1);
     spacingY = (this.height * scale) / (opts.pointsY - 1);
+    tearDist = spacingX * 2; // 撕裂阈值（物理触发在 Constraint.resolve）
+
+    // 可撕裂网格由 tearable.js 创建（替代 PIXI.mesh.Plane）：
+    // vertices 每帧由 Cloth.update 写入物理点坐标，indices 每帧由 Tearable.rebuild 重建。
+    mesh = Tearable.createMesh(this, opts.pointsX, opts.pointsY);
 
     cloth = new Cloth(opts.pointsX - 1, opts.pointsY - 1, !opts.pinCorners);
 
@@ -265,7 +267,7 @@ class Constraint {
 
     let diff = (this.length - dist) / dist;
 
-    //if (dist > tearDist) this.p1.free(this)
+    if (dist > tearDist) this.p1.free(this);
 
     let mul = diff * 0.5 * (1 - this.length / dist);
 
@@ -292,6 +294,8 @@ let count = 0;
 
 class Cloth {
   constructor(clothX, clothY, free) {
+    this.clothX = clothX;
+    this.clothY = clothY;
     this.points = [];
 
     let startX = canvas.width / 2 - (clothX * spacingX) / 2;
@@ -335,6 +339,9 @@ class Cloth {
     });
 
     ctx.stroke();
+
+    // 重建可撕裂 indices（撕裂渲染逻辑在 tearable.js）
+    Tearable.rebuild(this, mesh);
   }
 }
 

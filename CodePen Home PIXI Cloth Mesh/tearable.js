@@ -1,0 +1,78 @@
+// 可撕裂网格渲染模块（Tearable Cloth Mesh - PIXI 版）
+//
+// 提供布料贴图的「可撕裂渲染」：把物理网格渲染成一张可裂开的图片，
+// 撕裂约束后，断裂处的格子从渲染里移除，露出透明裂缝。
+//
+// 依赖：PIXI v4 全局（PIXI.mesh.Mesh）。加载顺序：pixi.js → tearable.js → main.js
+// 暴露：window.Tearable
+//
+// ── 移除本模块（恢复成不可撕裂）的步骤 ──
+// 1. 删本文件 + index.html 里的 <script src="tearable.js">
+// 2. main.js loadTexture：mesh = Tearable.createMesh(...) 换回 new PIXI.mesh.Plane(texture, pointsX, pointsY)
+// 3. main.js Cloth.update：删 Tearable.rebuild(this, mesh) 调用
+// 4. main.js Constraint.resolve：注释 if (dist > tearDist) this.p1.free(this)
+// （物理触发 tearDist 在 main.js 的 Constraint，不在本模块——见《可撕裂网格实现说明.md》）
+
+(function () {
+  window.Tearable = {
+    // 创建可撕裂 Mesh（替代 PIXI.mesh.Plane）。
+    // 每个格子（4 邻点）= 2 个三角形；indices 每帧由 rebuild() 重建。
+    // :param texture: PIXI.Texture（已加载）
+    // :param cols: 横向点数 pointsX
+    // :param rows: 纵向点数 pointsY
+    // :return: PIXI.mesh.Mesh（drawMode=TRIANGLES）；vertices 由主循环每帧写入物理点坐标
+    createMesh(texture, cols, rows) {
+      const nVerts = cols * rows;
+      const vertices = new Float32Array(nVerts * 2);
+      const uvs = new Float32Array(nVerts * 2);
+      for (let yy = 0; yy < rows; yy++) {
+        for (let xx = 0; xx < cols; xx++) {
+          const idx = (xx + yy * cols) * 2;
+          uvs[idx] = xx / (cols - 1);
+          uvs[idx + 1] = yy / (rows - 1);
+        }
+      }
+      const indices = new Uint16Array(nVerts * 6); // 预留，每帧重建实际内容
+      const mesh = new PIXI.mesh.Mesh(texture, vertices, uvs, indices, PIXI.mesh.Mesh.DRAW_MODES.TRIANGLES);
+      mesh.multiplyUvs(); // uploadUvTransform=false，uvs 需预乘 texture matrix
+      mesh.dirty++;
+      // 预留 indices 重建缓冲（每格子 6 index）
+      mesh._tearBuf = new Uint16Array((cols - 1) * (rows - 1) * 6);
+      return mesh;
+    },
+
+    // 每帧重建 indices：只画 4 边约束完好的格子，断裂的格子露透明裂缝。
+    // :param cloth: Cloth 实例（需有 points[], clothX, clothY）
+    // :param mesh: 由 createMesh 创建的 Mesh
+    rebuild(cloth, mesh) {
+      if (!mesh) return;
+      const points = cloth.points;
+      const cols = cloth.clothX + 1;
+      const buf = mesh._tearBuf;
+      let n = 0;
+      for (let gy = 0; gy < cloth.clothY; gy++) {
+        for (let gx = 0; gx < cloth.clothX; gx++) {
+          const TL = gx + gy * cols;
+          const TR = TL + 1;
+          const BL = TL + cols;
+          const BR = BL + 1;
+          // 4 边约束都在才画该格子的 2 个三角形
+          if (this.edgeIntact(points, TR, TL) && this.edgeIntact(points, BL, TL) &&
+              this.edgeIntact(points, BR, TR) && this.edgeIntact(points, BR, BL)) {
+            buf[n++] = TL; buf[n++] = TR; buf[n++] = BL;
+            buf[n++] = TR; buf[n++] = BR; buf[n++] = BL;
+          }
+        }
+      }
+      mesh.indices = buf.subarray(0, n); // draw count = n（必须用实际长度的 subarray）
+      mesh.indexDirty++; // 触发 indices 重传（见 PIXI v4 MeshRenderer）
+    },
+
+    // 点 host 到 neighbor 的约束是否还存在。
+    // 约束存于后创建点 host 的 constraints（p2 = neighbor）。
+    edgeIntact(points, hostIdx, neighborIdx) {
+      const neighbor = points[neighborIdx];
+      return points[hostIdx].constraints.some((c) => c.p2 === neighbor);
+    },
+  };
+})();
