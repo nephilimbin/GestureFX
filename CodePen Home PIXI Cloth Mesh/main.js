@@ -7,7 +7,7 @@ let spacingY = 5;
 let accuracy = 1;
 
 let opts = {
-  image: 'test.png',
+  image: 'pic-4-3.png',
   gravity: 200,
   friction: 0.99,
   bounce: 0.3,
@@ -27,7 +27,7 @@ gui.closed = window.innerWidth < 600;
 let renderCloth = gui.add(opts, 'renderCloth');
 
 let image = gui.add(opts, 'image', {
-  Face: 'test.png',
+  Face: 'pic-4-3.png',
   Water: 'https://picsum.photos/seed/water/400/400',
   YellowCurtain: 'https://picsum.photos/seed/curtain/400/400',
   Tunnel: 'https://picsum.photos/seed/tunnel/400/400',
@@ -62,7 +62,11 @@ let mouse = {
 /*////////////////////////////////////////*/
 
 let stage = new PIXI.Container();
-let renderer = PIXI.autoDetectRenderer(window.innerWidth, window.innerHeight, { transparent: true });
+// let rendererWidth = window.innerWidth;
+// let rendererHeight = window.innerHeight;
+let rendererWidth = 1280;
+let rendererHeight = 720;
+let renderer = PIXI.autoDetectRenderer(rendererWidth, rendererHeight, { transparent: true });
 
 document.body.insertBefore(renderer.view, canvas);
 renderer.render(stage);
@@ -94,6 +98,24 @@ function loadTexture() {
     if (mesh) {
       stage.removeChild(mesh);
     }
+
+    // 按图片实际宽高比自动计算网格点数，让每个小格子接近正方形（物理变形均匀）
+    const baseSegs = 20; // 较短边段数：调大更精细更卡
+    const MAX_SEG = 60; // 防极端比例（如全景图）点数爆炸
+    const aspect = this.width / this.height;
+    let segsX, segsY;
+    if (aspect >= 1) {
+      // 横向或正方形图
+      segsY = baseSegs;
+      segsX = Math.min(MAX_SEG, Math.max(2, Math.round(baseSegs * aspect)));
+    } else {
+      // 纵向图
+      segsX = baseSegs;
+      segsY = Math.min(MAX_SEG, Math.max(2, Math.round(baseSegs / aspect)));
+    }
+    opts.pointsX = segsX + 1;
+    opts.pointsY = segsY + 1;
+    console.log('auto mesh ' + opts.pointsX + 'x' + opts.pointsY + ' aspect ' + aspect.toFixed(2));
 
     mesh = new PIXI.mesh.Plane(this, opts.pointsX, opts.pointsY);
 
