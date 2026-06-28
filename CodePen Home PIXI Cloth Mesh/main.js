@@ -17,6 +17,9 @@ let opts = {
   renderCloth: true,
   mouseInfluence: 35,
   pinCorners: true,
+  topRatio: 0.12,
+  widthScale: 0.9,
+  heightScale: 0.55,
   randomImage() {
     this.image = 'https://picsum.photos/seed/cloth' + Math.floor(Math.random() * 1100) + '/400/400';
     loadTexture();
@@ -44,6 +47,13 @@ let bounce = gui.add(opts, 'bounce', 0, 2).step(0.1);
 let pin = gui.add(opts, 'pinCorners');
 pin.onChange(loadTexture);
 
+let topRatio = gui.add(opts, 'topRatio', 0, 0.5).step(0.01).name('顶部留白');
+let widthScale = gui.add(opts, 'widthScale', 0.1, 1).step(0.01).name('宽度占比');
+let heightScale = gui.add(opts, 'heightScale', 0.1, 1).step(0.01).name('高度占比');
+topRatio.onChange(loadTexture);
+widthScale.onChange(loadTexture);
+heightScale.onChange(loadTexture);
+
 let canvas = document.createElement('canvas');
 let ctx = canvas.getContext('2d');
 document.body.appendChild(canvas);
@@ -63,10 +73,8 @@ let mouse = {
 /*////////////////////////////////////////*/
 
 let stage = new PIXI.Container();
-// let rendererWidth = window.innerWidth;
-// let rendererHeight = window.innerHeight;
-let rendererWidth = 1280;
-let rendererHeight = 720;
+let rendererWidth = window.innerWidth;
+let rendererHeight = window.innerHeight;
 let renderer = PIXI.autoDetectRenderer(rendererWidth, rendererHeight, { transparent: true });
 
 document.body.insertBefore(renderer.view, canvas);
@@ -120,7 +128,7 @@ function loadTexture() {
 
     // 按画布等比缩放布料尺寸（图片原始像素常远大于视口）。
     // 只通过 spacing 控制铺开范围，mesh.scale 保持 1，贴图顶点 = 物理点坐标。
-    let scale = Math.min((canvas.width * 0.9) / this.width, (canvas.height * 0.75) / this.height);
+    let scale = Math.min((canvas.width * opts.widthScale) / this.width, (canvas.height * opts.heightScale) / this.height);
     spacingX = (this.width * scale) / (opts.pointsX - 1);
     spacingY = (this.height * scale) / (opts.pointsY - 1);
     tearDist = spacingX * 2; // 撕裂阈值（物理触发在 Constraint.resolve）
@@ -299,7 +307,7 @@ class Cloth {
     this.points = [];
 
     let startX = canvas.width / 2 - (clothX * spacingX) / 2;
-    let startY = canvas.height * 0.2;
+    let startY = canvas.height * opts.topRatio;
 
     for (let y = 0; y <= clothY; y++) {
       for (let x = 0; x <= clothX; x++) {
