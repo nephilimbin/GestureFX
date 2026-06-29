@@ -6,12 +6,16 @@
 // 依赖：PIXI v4 全局（PIXI.mesh.Mesh）。加载顺序：pixi.js → tearable.js → main.js
 // 暴露：window.Tearable
 //
-// ── 移除本模块（恢复成不可撕裂）的步骤 ──
+// ── 现状：Ctrl+左键切割撕裂 ──
+// 撕裂触发在 main.js Point.update：按住 Ctrl + 左键且 dist < opts.cutDist 时清空该点约束（切割式）。
+// 物理拉断（Constraint.resolve 的 tearDist）仍保持移除，仅保留鼠标切割。
+// 本模块 rebuild 每帧用 edgeIntact 检查约束，断裂格子自动露透明裂缝，无需改本文件。
+//
+// ── 彻底移除本渲染模块（换回 PIXI.mesh.Plane）的步骤 ──
 // 1. 删本文件 + index.html 里的 <script src="tearable.js">
 // 2. main.js loadTexture：mesh = Tearable.createMesh(...) 换回 new PIXI.mesh.Plane(texture, pointsX, pointsY)
 // 3. main.js Cloth.update：删 Tearable.rebuild(this, mesh) 调用
-// 4. main.js Constraint.resolve：注释 if (dist > tearDist) this.p1.free(this)
-// （物理触发 tearDist 在 main.js 的 Constraint，不在本模块——见《可撕裂网格实现说明.md》）
+// （物理撕裂触发原在 main.js 的 Constraint，现已移除——见《可撕裂网格实现说明.md》）
 
 (function () {
   window.Tearable = {

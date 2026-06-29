@@ -5,7 +5,6 @@ let cloth;
 let spacingX = 5;
 let spacingY = 5;
 let accuracy = 4;
-let tearDist = 0; // 撕裂阈值，loadTexture 里按 spacingX 设置
 
 let opts = {
   image: 'pic-4-3.png',
@@ -15,7 +14,9 @@ let opts = {
   pointsX: 20,
   pointsY: 22,
   renderCloth: true,
+  debug: true,
   mouseInfluence: 35,
+  cutDist: 8,
   pinCorners: true,
   topRatio: 0.12,
   widthScale: 0.9,
@@ -24,11 +25,25 @@ let opts = {
     this.image = 'https://picsum.photos/seed/cloth' + Math.floor(Math.random() * 1100) + '/400/400';
     loadTexture();
   },
+  saveLog() {
+    if (!dbgLog.length) { console.log('日志为空，先操作再保存'); return; }
+    const blob = new Blob([dbgLog.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'cloth-debug.log';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  },
 };
 
 let gui = new dat.GUI();
 gui.closed = window.innerWidth < 600;
 let renderCloth = gui.add(opts, 'renderCloth');
+let debugLog = gui.add(opts, 'debug').name('调试日志');
+let saveLogBtn = gui.add(opts, 'saveLog').name('保存日志');
 
 let image = gui.add(opts, 'image', {
   Face: 'pic-4-3.png',
@@ -40,6 +55,7 @@ image.onChange(loadTexture);
 
 let random = gui.add(opts, 'randomImage');
 let influence = gui.add(opts, 'mouseInfluence', 0, 200).step(1);
+let cutDist = gui.add(opts, 'cutDist', 0, 50).step(1);
 let gravity = gui.add(opts, 'gravity', 0, 1000).step(20);
 let friction = gui.add(opts, 'friction', 0.5, 1).step(0.005);
 let bounce = gui.add(opts, 'bounce', 0, 2).step(0.1);
@@ -63,11 +79,11 @@ ctx.strokeStyle = '#555';
 let mouse = {
   down: false,
   button: 1,
+  ctrl: false,
   x: 0,
   y: 0,
   px: 0,
   py: 0,
-  cut: 8,
 };
 
 /*////////////////////////////////////////*/
@@ -131,7 +147,8 @@ function loadTexture() {
     let scale = Math.min((canvas.width * opts.widthScale) / this.width, (canvas.height * opts.heightScale) / this.height);
     spacingX = (this.width * scale) / (opts.pointsX - 1);
     spacingY = (this.height * scale) / (opts.pointsY - 1);
-    tearDist = spacingX * 2; // 撕裂阈值（物理触发在 Constraint.resolve）
+    opts.cutDist = spacingX; // 切割半径跟随网格密度（避免 cutDist << spacing 导致切割脱靶）
+    if (cutDist) cutDist.updateDisplay(); // 同步 GUI 滑块到新值
 
     // 可撕裂网格由 tearable.js 创建（替代 PIXI.mesh.Plane）：
     // vertices 每帧由 Cloth.update 写入物理点坐标，indices 每帧由 Tearable.rebuild 重建。
@@ -168,9 +185,22 @@ class Point {
     this.pinY = null;
 
     this.constraints = [];
+
+    this.dragPin = false; // 是否被左键拖拽 pin（区别于顶部固定 pin）
+    this.dragOffX = 0; // 拖拽时点相对鼠标的偏移（让范围内的点保持形状整体平移）
+    this.dragOffY = 0;
   }
 
   update(delta) {
+    // 拖拽中的点：把 pin 位置同步到 鼠标+偏移（保持网格形状跟随鼠标，在下方 pin 跳过前执行）
+    if (this.dragPin) {
+      // 同步 px/py 为上一帧 pin 位置，使松开时 Verlet 速度≈0（否则 (x-px) 会是整段拖拽位移，造成强烈回弹）
+      this.px = this.x;
+      this.py = this.y;
+      this.pinX = mouse.x + this.dragOffX;
+      this.pinY = mouse.y + this.dragOffY;
+    }
+
     if (this.pinX && this.pinY) return this;
 
     if (mouse.down) {
@@ -178,11 +208,16 @@ class Point {
       let dy = this.y - mouse.y;
       let dist = Math.sqrt(dx * dx + dy * dy);
 
-      if (mouse.button === 1 && dist < opts.mouseInfluence) {
-        this.px = this.x - (mouse.x - mouse.px);
-        this.py = this.y - (mouse.y - mouse.py);
-      } else if (dist < mouse.cut) {
-        this.constraints = [];
+      if (mouse.ctrl && mouse.button === 1 && dist < opts.cutDist) {
+        this.constraints = []; // Ctrl+左键：切割撕裂（扫过即断）
+      } else if (!mouse.ctrl && mouse.button === 1 && dist < opts.mouseInfluence) {
+        // 左键拖拽：pin 到鼠标（不受重力）。记录相对鼠标偏移，范围内点保持形状整体平移
+        this.dragOffX = this.x - mouse.x;
+        this.dragOffY = this.y - mouse.y;
+        this.dragPin = true;
+        this.pinX = this.x;
+        this.pinY = this.y;
+        return this;
       }
     }
 
@@ -227,7 +262,8 @@ class Point {
     if (this.pinX && this.pinY) {
       this.x = this.pinX;
       this.y = this.pinY;
-      return;
+      // 固定 pin 直接返回；拖拽 pin 继续 resolve 约束，让邻居被钉住的点带动
+      if (!this.dragPin) return;
     }
 
     this.constraints.forEach((constraint) => constraint.resolve());
@@ -275,8 +311,6 @@ class Constraint {
 
     let diff = (this.length - dist) / dist;
 
-    if (dist > tearDist) this.p1.free(this);
-
     let mul = diff * 0.5 * (1 - this.length / dist);
 
     let px = dx * mul;
@@ -299,6 +333,9 @@ class Constraint {
 /*////////////////////////////////////////*/
 
 let count = 0;
+let dbgFrame = 0; // 调试日志帧计数
+let dbgLog = []; // 调试日志缓冲（内存），点「保存日志」下载
+const DBG_MAX = 5000; // 缓冲上限，超出丢弃最早一条
 
 class Cloth {
   constructor(clothX, clothY, free) {
@@ -350,11 +387,31 @@ class Cloth {
 
     // 重建可撕裂 indices（撕裂渲染逻辑在 tearable.js）
     Tearable.rebuild(this, mesh);
+
+    // 调试日志：每帧统计写入内存缓冲（点 GUI「保存日志」下载）
+    if (opts.debug) {
+      dbgFrame++;
+      let pinCount = 0, maxStretch = 1, maxSpeed = 0, worst = null;
+      for (const p of this.points) {
+        if (p.dragPin) pinCount++;
+        let sp = Math.max(Math.abs(p.x - p.px), Math.abs(p.y - p.py));
+        if (sp > maxSpeed) maxSpeed = sp;
+        for (const c of p.constraints) {
+          let d = Math.hypot(c.p1.x - c.p2.x, c.p1.y - c.p2.y);
+          let r = d / c.length;
+          if (r > maxStretch) { maxStretch = r; worst = { d, len: c.length }; }
+        }
+      }
+      let w = worst ? ` worst=${worst.d.toFixed(1)}/${worst.len.toFixed(1)}` : '';
+      dbgLog.push(`f${dbgFrame} down=${mouse.down} pin=${pinCount} stretch=${maxStretch.toFixed(2)}x${w} speed=${maxSpeed.toFixed(2)}px/f`);
+      if (dbgLog.length > DBG_MAX) dbgLog.shift();
+    }
   }
 }
 
 function pointerMove(e) {
   let pointer = e.touches ? e.touches[0] : e;
+  mouse.ctrl = !e.touches && !!e.ctrlKey; // mousemove 持续刷新，捕捉拖拽中途按/松 Ctrl
   mouse.px = mouse.x || pointer.clientX;
   mouse.py = mouse.y || pointer.clientY;
   mouse.x = pointer.clientX;
@@ -371,6 +428,18 @@ function pointerUp(e) {
   mouse.down = false;
   mouse.px = null;
   mouse.py = null;
+  // 松开左键：释放拖拽 pin 的点（顶部固定 pin 不受影响），并清零所有点速度
+  if (cloth) {
+    cloth.points.forEach((p) => {
+      if (p.dragPin) {
+        p.unpin();
+        p.dragPin = false;
+      }
+      // 清零速度：去掉拖拽带起的惯性（含被约束拽着跑的邻居），避免与约束弹性叠加成弹跳式回弹
+      p.px = p.x;
+      p.py = p.y;
+    });
+  }
   console.log('pointer up');
 }
 
