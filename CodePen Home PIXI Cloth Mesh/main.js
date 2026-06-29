@@ -6,6 +6,10 @@ let spacingX = 5;
 let spacingY = 5;
 let accuracy = 4;
 
+// 拉手交互参数（折叠阈值 foldRatio 已暴露到 GUI）
+const HANDLE_DROP = 80; // 拉手下拉触发展开的距离(px)
+const HANDLE_GRAB = 20; // 抓取拉手的垂直容差(px)
+
 let opts = {
   image: 'pic-4-3.png',
   gravity: 200,
@@ -17,8 +21,9 @@ let opts = {
   debug: true,
   mouseInfluence: 35,
   cutDist: 8,
+  foldRatio: 0.5,
   pinCorners: true,
-  topRatio: 0.12,
+  topRatio: 0.18,
   widthScale: 0.9,
   heightScale: 0.55,
   randomImage() {
@@ -26,7 +31,10 @@ let opts = {
     loadTexture();
   },
   saveLog() {
-    if (!dbgLog.length) { console.log('日志为空，先操作再保存'); return; }
+    if (!dbgLog.length) {
+      console.log('日志为空，先操作再保存');
+      return;
+    }
     const blob = new Blob([dbgLog.join('\n')], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -56,6 +64,7 @@ image.onChange(loadTexture);
 let random = gui.add(opts, 'randomImage');
 let influence = gui.add(opts, 'mouseInfluence', 0, 200).step(1);
 let cutDist = gui.add(opts, 'cutDist', 0, 50).step(1);
+let foldRatio = gui.add(opts, 'foldRatio', 0, 1).step(0.05).name('折叠阈值');
 let gravity = gui.add(opts, 'gravity', 0, 1000).step(20);
 let friction = gui.add(opts, 'friction', 0.5, 1).step(0.005);
 let bounce = gui.add(opts, 'bounce', 0, 2).step(0.1);
@@ -98,6 +107,12 @@ renderer.render(stage);
 
 canvas.width = renderer.width;
 canvas.height = renderer.height;
+
+// 折叠态拉手（PIXI.Graphics）：折叠时画卷帘底杆 + 中央拉环，下拉触发展开
+let handle = new PIXI.Graphics();
+let handleGrabbing = false; // 是否正抓着拉手下拉
+stage.addChild(handle);
+handle.visible = false;
 
 /*////////////////////////////////////////*/
 
@@ -189,6 +204,9 @@ class Point {
     this.dragPin = false; // 是否被左键拖拽 pin（区别于顶部固定 pin）
     this.dragOffX = 0; // 拖拽时点相对鼠标的偏移（让范围内的点保持形状整体平移）
     this.dragOffY = 0;
+
+    this.foldPin = false; // 折叠态 pin 标记（区别于顶部固定 pin，展开时解除）
+    this.topPin = false; // 顶部固定 pin 标记（pinCorners 顶部那行，折叠/展开都保持）
   }
 
   update(delta) {
@@ -342,14 +360,21 @@ class Cloth {
     this.clothX = clothX;
     this.clothY = clothY;
     this.points = [];
+    this.folded = false; // 是否处于折叠隐藏态
+    this.startY = 0; // 顶部锚定线 Y（折叠/判定基准，下面赋真值）
 
     let startX = canvas.width / 2 - (clothX * spacingX) / 2;
     let startY = canvas.height * opts.topRatio;
+    this.startX = startX; // 顶部锚定线 X 起点（画拉手线用）
+    this.startY = startY;
 
     for (let y = 0; y <= clothY; y++) {
       for (let x = 0; x <= clothX; x++) {
         let point = new Point(startX + x * spacingX - spacingX * Math.sin(y), y * spacingY + startY + (y !== 0 ? 5 * Math.cos(x) : 0));
-        !free && y === 0 && point.pin(point.x, point.y);
+        if (!free && y === 0) {
+          point.pin(point.x, point.y);
+          point.topPin = true; // 标记顶部固定 pin（折叠时保持，区别于拖拽 pin）
+        }
         x !== 0 && point.attach(this.points[this.points.length - 1]);
         y !== 0 && point.attach(this.points[x + (y - 1) * (clothX + 1)]);
 
@@ -388,10 +413,23 @@ class Cloth {
     // 重建可撕裂 indices（撕裂渲染逻辑在 tearable.js）
     Tearable.rebuild(this, mesh);
 
+    // 折叠检测：底边超过顶部锚定线 FOLD_RATIO → 折叠隐藏，显示拉手线
+    if (!this.folded) {
+      const cols = this.clothX + 1;
+      let overTop = 0;
+      for (let x = 0; x <= this.clothX; x++) {
+        if (this.points[x + this.clothY * cols].y < this.startY) overTop++;
+      }
+      if (overTop / cols > opts.foldRatio) this.fold();
+    }
+
     // 调试日志：每帧统计写入内存缓冲（点 GUI「保存日志」下载）
     if (opts.debug) {
       dbgFrame++;
-      let pinCount = 0, maxStretch = 1, maxSpeed = 0, worst = null;
+      let pinCount = 0,
+        maxStretch = 1,
+        maxSpeed = 0,
+        worst = null;
       for (const p of this.points) {
         if (p.dragPin) pinCount++;
         let sp = Math.max(Math.abs(p.x - p.px), Math.abs(p.y - p.py));
@@ -399,7 +437,10 @@ class Cloth {
         for (const c of p.constraints) {
           let d = Math.hypot(c.p1.x - c.p2.x, c.p1.y - c.p2.y);
           let r = d / c.length;
-          if (r > maxStretch) { maxStretch = r; worst = { d, len: c.length }; }
+          if (r > maxStretch) {
+            maxStretch = r;
+            worst = { d, len: c.length };
+          }
         }
       }
       let w = worst ? ` worst=${worst.d.toFixed(1)}/${worst.len.toFixed(1)}` : '';
@@ -407,6 +448,65 @@ class Cloth {
       if (dbgLog.length > DBG_MAX) dbgLog.shift();
     }
   }
+
+  // 折叠：所有点收到顶部锚定线，隐藏 mesh，显示拉手线
+  fold() {
+    this.folded = true;
+    this.points.forEach((p) => {
+      p.dragPin = false;
+      if (!p.topPin) {
+        // 非顶部固定点：设折叠 pin 收到顶部（覆盖拖拽 pin）
+        p.foldPin = true;
+        p.pinX = p.x;
+        p.pinY = this.startY;
+      }
+    });
+    if (mesh) mesh.visible = false;
+    drawHandle(this.startY);
+    mouse.down = false; // 释放鼠标，避免拖拽状态残留干扰
+    console.log('cloth folded');
+  }
+
+  // 展开：解除折叠 pin，显示 mesh，重力让其慢慢落下复位
+  unfold() {
+    this.folded = false;
+    this.points.forEach((p) => {
+      if (p.foldPin) {
+        p.unpin();
+        p.foldPin = false;
+      }
+      p.px = p.x; // 清零速度，避免展开瞬间回弹
+      p.py = p.y;
+    });
+    if (mesh) mesh.visible = true;
+    handle.visible = false;
+    console.log('cloth unfolded');
+  }
+}
+
+// 画拉手（折叠态）：卷帘底杆 + 中央拉环 + 下拉提示，整体 y 跟随下拉距离
+function drawHandle(y) {
+  if (!handle || !cloth) return;
+  const left = cloth.startX;
+  const right = cloth.startX + cloth.clothX * spacingX;
+  const mid = (left + right) / 2;
+  const color = 0x6a6a6a;
+  handle.clear();
+  // 卷帘底杆：圆角横条（布料卷在其后）
+  handle.beginFill(color);
+  handle.drawRoundedRect(left, y - 3, right - left, 6, 3);
+  handle.endFill();
+  // 中央拉环：空心圆挂在杆上，抓住下拉
+  handle.lineStyle(3, color, 1);
+  handle.drawCircle(mid, y, 9);
+  // 下拉提示：环下方小三角
+  handle.beginFill(color);
+  handle.moveTo(mid - 4, y + 13);
+  handle.lineTo(mid + 4, y + 13);
+  handle.lineTo(mid, y + 19);
+  handle.closePath();
+  handle.endFill();
+  handle.visible = true;
 }
 
 function pointerMove(e) {
@@ -416,18 +516,35 @@ function pointerMove(e) {
   mouse.py = mouse.y || pointer.clientY;
   mouse.x = pointer.clientX;
   mouse.y = pointer.clientY;
+
+  // 折叠态下拉拉手线：跟随鼠标，超过 HANDLE_DROP 触发展开
+  if (cloth && cloth.folded && handleGrabbing && mouse.down) {
+    const dy = mouse.y - cloth.startY;
+    if (dy > 0) {
+      drawHandle(cloth.startY + Math.min(dy, HANDLE_DROP));
+      if (dy > HANDLE_DROP) {
+        cloth.unfold();
+        handleGrabbing = false;
+      }
+    }
+  }
 }
 
 function pointerDown(e) {
   mouse.down = true;
   mouse.button = e.touches ? 1 : e.which || e.button + 1;
   pointerMove(e);
+  // 折叠态：靠近拉手线才视为抓住（下拉触发展开）
+  handleGrabbing = !!(cloth && cloth.folded && Math.abs(mouse.y - cloth.startY) < HANDLE_GRAB);
 }
 
 function pointerUp(e) {
   mouse.down = false;
   mouse.px = null;
   mouse.py = null;
+  handleGrabbing = false;
+  // 折叠态下拉未到阈值：拉手回弹到顶部锚定线
+  if (cloth && cloth.folded) drawHandle(cloth.startY);
   // 松开左键：释放拖拽 pin 的点（顶部固定 pin 不受影响），并清零所有点速度
   if (cloth) {
     cloth.points.forEach((p) => {
