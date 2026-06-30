@@ -3,6 +3,9 @@ console.clear();
 let mesh;
 let cloth;
 let bgSprite = null; // 底层图（布料盖其上，掀开/撕裂/折叠处透出）
+let cameraTexture = null; // 摄像头实时流 texture（布料贴图 + 全屏背景共用）
+let videoEl = null; // 摄像头 <video> 元素
+let bgCamera = null; // 全屏摄像头背景 sprite（填满画布，布料显示其中对应区域）
 let spacingX = 5;
 let spacingY = 5;
 let accuracy = 4;
@@ -12,8 +15,7 @@ const HANDLE_DROP = 80; // 拉手下拉触发展开的距离(px)
 const HANDLE_GRAB = 20; // 抓取拉手的垂直容差(px)
 
 let opts = {
-  image: 'pic-4-3.png',
-  bgImage: 'pic-3-4.png',
+  bgImage: 'pic-4-3.png',
   gravity: 200,
   friction: 0.99,
   bounce: 0.3,
@@ -28,10 +30,6 @@ let opts = {
   topRatio: 0.18,
   widthScale: 0.9,
   heightScale: 0.55,
-  randomImage() {
-    this.image = 'https://picsum.photos/seed/cloth' + Math.floor(Math.random() * 1100) + '/400/400';
-    loadTexture();
-  },
   saveLog() {
     if (!dbgLog.length) {
       console.log('日志为空，先操作再保存');
@@ -55,24 +53,16 @@ let renderCloth = gui.add(opts, 'renderCloth');
 let debugLog = gui.add(opts, 'debug').name('调试日志');
 let saveLogBtn = gui.add(opts, 'saveLog').name('保存日志');
 
-let image = gui.add(opts, 'image', {
-  '人脸图(本地)': 'pic-4-3.png',
-  '水': 'https://picsum.photos/seed/water/400/400',
-  '黄帘': 'https://picsum.photos/seed/curtain/400/400',
-  '隧道': 'https://picsum.photos/seed/tunnel/400/400',
-}).name('布料图');
-image.onChange(loadTexture);
-
-let bgImage = gui.add(opts, 'bgImage', {
-  'Pic34(本地)': 'pic-3-4.png',
-  '人脸图(本地)': 'pic-4-3.png',
-  '水': 'https://picsum.photos/seed/water/400/400',
-  '黄帘': 'https://picsum.photos/seed/curtain/400/400',
-  '隧道': 'https://picsum.photos/seed/tunnel/400/400',
-}).name('底图');
+let bgImage = gui
+  .add(opts, 'bgImage', {
+    本地图片: 'pic-4-3.png',
+    水: 'https://picsum.photos/seed/water/400/400',
+    黄帘: 'https://picsum.photos/seed/curtain/400/400',
+    隧道: 'https://picsum.photos/seed/tunnel/400/400',
+  })
+  .name('底图');
 bgImage.onChange(loadBgTexture);
 
-let random = gui.add(opts, 'randomImage');
 let influence = gui.add(opts, 'mouseInfluence', 0, 200).step(1);
 let cutDist = gui.add(opts, 'cutDist', 0, 50).step(1);
 let foldRatio = gui.add(opts, 'foldRatio', 0, 1).step(0.05).name('折叠阈值');
@@ -125,71 +115,89 @@ let handleGrabbing = false; // 是否正抓着拉手下拉
 stage.addChild(handle);
 handle.visible = false;
 
+// 布料白边轮廓（PIXI.Graphics）：浅白描边便于看出布料边界/选中
+let outline = new PIXI.Graphics();
+stage.addChild(outline);
+
 /*////////////////////////////////////////*/
 
+// 用摄像头实时流 texture 重建布料 mesh（盖着=摄像头，掀起=露底图）
 function loadTexture() {
-  console.log('loading texture', opts.image);
+  if (!cameraTexture) return;
+  console.log('rebuild mesh from camera texture');
 
-  document.body.className = 'loading';
-
-  let texture = new PIXI.Texture.fromImage(opts.image);
-  if (!texture.requiresUpdate) {
-    texture.update();
+  if (mesh) {
+    stage.removeChild(mesh);
   }
 
-  texture.on('error', function () {
-    console.error('AGH!');
-  });
+  const tex = cameraTexture;
 
-  texture.on('update', function () {
-    document.body.className = '';
+  // 按 texture 宽高比自动计算网格点数，让每个小格子接近正方形（物理变形均匀）
+  const baseSegs = 20; // 较短边段数：调大更精细更卡
+  const MAX_SEG = 60; // 防极端比例点数爆炸
+  const aspect = tex.width / tex.height;
+  let segsX, segsY;
+  if (aspect >= 1) {
+    // 横向或正方形
+    segsY = baseSegs;
+    segsX = Math.min(MAX_SEG, Math.max(2, Math.round(baseSegs * aspect)));
+  } else {
+    // 纵向
+    segsX = baseSegs;
+    segsY = Math.min(MAX_SEG, Math.max(2, Math.round(baseSegs / aspect)));
+  }
+  opts.pointsX = segsX + 1;
+  opts.pointsY = segsY + 1;
+  console.log('auto mesh ' + opts.pointsX + 'x' + opts.pointsY + ' aspect ' + aspect.toFixed(2));
 
-    console.log('texture loaded');
+  // 按画布等比缩放布料尺寸。只通过 spacing 控制铺开范围，贴图顶点 = 物理点坐标。
+  let scale = Math.min((canvas.width * opts.widthScale) / tex.width, (canvas.height * opts.heightScale) / tex.height);
+  spacingX = (tex.width * scale) / (opts.pointsX - 1);
+  spacingY = (tex.height * scale) / (opts.pointsY - 1);
+  opts.cutDist = spacingX; // 切割半径跟随网格密度
+  if (cutDist) cutDist.updateDisplay(); // 同步 GUI 滑块到新值
 
-    if (mesh) {
-      stage.removeChild(mesh);
-    }
+  // 可撕裂网格：uvs 每帧由 Cloth.update 按物理点画布位置动态写入（与全屏摄像头背景对齐）
+  mesh = Tearable.createMesh(tex, opts.pointsX, opts.pointsY);
 
-    // 按图片实际宽高比自动计算网格点数，让每个小格子接近正方形（物理变形均匀）
-    const baseSegs = 20; // 较短边段数：调大更精细更卡
-    const MAX_SEG = 60; // 防极端比例（如全景图）点数爆炸
-    const aspect = this.width / this.height;
-    let segsX, segsY;
-    if (aspect >= 1) {
-      // 横向或正方形图
-      segsY = baseSegs;
-      segsX = Math.min(MAX_SEG, Math.max(2, Math.round(baseSegs * aspect)));
-    } else {
-      // 纵向图
-      segsX = baseSegs;
-      segsY = Math.min(MAX_SEG, Math.max(2, Math.round(baseSegs / aspect)));
-    }
-    opts.pointsX = segsX + 1;
-    opts.pointsY = segsY + 1;
-    console.log('auto mesh ' + opts.pointsX + 'x' + opts.pointsY + ' aspect ' + aspect.toFixed(2));
+  cloth = new Cloth(opts.pointsX - 1, opts.pointsY - 1, !opts.pinCorners);
 
-    // 按画布等比缩放布料尺寸（图片原始像素常远大于视口）。
-    // 只通过 spacing 控制铺开范围，mesh.scale 保持 1，贴图顶点 = 物理点坐标。
-    let scale = Math.min((canvas.width * opts.widthScale) / this.width, (canvas.height * opts.heightScale) / this.height);
-    spacingX = (this.width * scale) / (opts.pointsX - 1);
-    spacingY = (this.height * scale) / (opts.pointsY - 1);
-    opts.cutDist = spacingX; // 切割半径跟随网格密度（避免 cutDist << spacing 导致切割脱靶）
-    if (cutDist) cutDist.updateDisplay(); // 同步 GUI 滑块到新值
+  // 尺寸：全屏摄像头背景 + 底图（布料区）
+  if (bgCamera) layoutCamera();
+  if (bgSprite) layoutBg();
 
-    // 可撕裂网格由 tearable.js 创建（替代 PIXI.mesh.Plane）：
-    // vertices 每帧由 Cloth.update 写入物理点坐标，indices 每帧由 Tearable.rebuild 重建。
-    mesh = Tearable.createMesh(this, opts.pointsX, opts.pointsY);
+  // 按 z-order 重排（从下到上）：摄像头背景 < 底图 < 布料 < 白边 < 拉手
+  reorderLayers();
+}
 
-    cloth = new Cloth(opts.pointsX - 1, opts.pointsY - 1, !opts.pinCorners);
-
-    stage.addChild(mesh);
-
-    // 布料区域变化后，重设底图位置尺寸，并确保底图置底（在 mesh 之下）
-    if (bgSprite) {
-      layoutBg();
-      stage.setChildIndex(bgSprite, 0);
-    }
-  });
+// 启动摄像头：getUserMedia → <video> → VideoBaseTexture → loadTexture 建布料
+function startCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    console.error('浏览器不支持 getUserMedia（摄像头功能不可用）');
+    return;
+  }
+  navigator.mediaDevices
+    .getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false })
+    .then(function (stream) {
+      videoEl = document.createElement('video');
+      videoEl.autoplay = true;
+      videoEl.muted = true; // 自动播放策略要求
+      videoEl.playsInline = true;
+      videoEl.srcObject = stream;
+      videoEl.onloadedmetadata = function () {
+        videoEl.play();
+        cameraTexture = new PIXI.Texture(PIXI.VideoBaseTexture.fromVideo(videoEl));
+        // 全屏摄像头背景（填满画布 + 镜像）
+        if (!bgCamera) {
+          bgCamera = new PIXI.Sprite(cameraTexture);
+          stage.addChild(bgCamera);
+        }
+        loadTexture(); // 拿到摄像头流后建布料 mesh（内部 layoutCamera + 重排层级）
+      };
+    })
+    .catch(function (err) {
+      console.error('摄像头获取失败：', err);
+    });
 }
 
 // 加载底层图（布料盖其上；掀开/撕裂/折叠处透出底图）
@@ -205,12 +213,11 @@ function loadBgTexture() {
     let tex = new PIXI.Texture(new PIXI.BaseTexture(img));
     if (!bgSprite) {
       bgSprite = new PIXI.Sprite(tex);
-      stage.addChild(bgSprite);
     } else {
       bgSprite.texture = tex;
     }
     if (cloth) layoutBg();
-    stage.setChildIndex(bgSprite, 0); // 始终置底，保证 mesh/handle 在其上
+    reorderLayers(); // 底图加载后重排层级（在摄像头背景之上、布料之下）
   };
   img.onerror = function () {
     console.error('bg texture error');
@@ -218,16 +225,70 @@ function loadBgTexture() {
   img.src = opts.bgImage;
 }
 
-// 设置底图位置尺寸：左上对齐布料左上，宽=布料宽，高=顶部锚定线到画布底
+// 设置底图：保持原比例 cover 铺满布料区域（裁掉溢出，不变形），居中
 function layoutBg() {
-  if (!bgSprite || !cloth) return;
-  bgSprite.position.set(cloth.startX, cloth.startY);
-  bgSprite.width = cloth.clothX * spacingX;
-  bgSprite.height = canvas.height - cloth.startY;
+  if (!bgSprite || !cloth || !bgSprite.texture) return;
+  const areaW = cloth.clothX * spacingX;
+  const areaH = cloth.clothY * spacingY; // 布料初始高（与布料一致，保证布料能盖住）
+  const tex = bgSprite.texture;
+  const s = Math.max(areaW / tex.width, areaH / tex.height); // cover：保比例铺满布料初始区域
+  bgSprite.scale.set(s, s);
+  bgSprite.anchor.set(0.5, 0.5);
+  bgSprite.position.set(cloth.startX + areaW / 2, cloth.startY + areaH / 2);
 }
 
-loadTexture(opts.image);
-loadBgTexture();
+// 全屏摄像头背景：铺满画布 + 水平镜像（自拍镜像）
+function layoutCamera() {
+  if (!bgCamera || !cameraTexture) return;
+  bgCamera.scale.set(-canvas.width / cameraTexture.width, canvas.height / cameraTexture.height);
+  bgCamera.position.set(canvas.width, 0);
+}
+
+// 按 z-order 重排所有层（从下到上）：摄像头背景 < 底图 < 布料 < 白边 < 拉手
+function reorderLayers() {
+  stage.removeChildren();
+  if (bgCamera) stage.addChild(bgCamera);
+  if (bgSprite) stage.addChild(bgSprite);
+  if (mesh) stage.addChild(mesh);
+  if (outline) stage.addChild(outline);
+  if (handle) stage.addChild(handle);
+}
+
+// 画布料外缘白边轮廓（顶→右→底→左），每段检测约束是否完好，撕裂处断开
+function drawOutline(cloth) {
+  const cols = cloth.clothX + 1;
+  const p = cloth.points;
+  // 两点间约束是否完好（任一方向持有都算）
+  const intact = (a, b) => Tearable.edgeIntact(p, a, b) || Tearable.edgeIntact(p, b, a);
+  outline.clear();
+  outline.lineStyle(2, 0xffffff, 0.4); // 浅白边（宽 2px，alpha 0.4）
+  outline.moveTo(p[0].x, p[0].y);
+  for (let x = 1; x <= cloth.clothX; x++) {
+    if (intact(x, x - 1)) outline.lineTo(p[x].x, p[x].y);
+    else outline.moveTo(p[x].x, p[x].y);
+  }
+  for (let y = 1; y <= cloth.clothY; y++) {
+    const c = cloth.clothX + y * cols;
+    const u = cloth.clothX + (y - 1) * cols;
+    if (intact(c, u)) outline.lineTo(p[c].x, p[c].y);
+    else outline.moveTo(p[c].x, p[c].y);
+  }
+  for (let x = cloth.clothX - 1; x >= 0; x--) {
+    const c = x + cloth.clothY * cols;
+    const u = x + 1 + cloth.clothY * cols;
+    if (intact(c, u)) outline.lineTo(p[c].x, p[c].y);
+    else outline.moveTo(p[c].x, p[c].y);
+  }
+  for (let y = cloth.clothY - 1; y >= 0; y--) {
+    const c = y * cols;
+    const u = (y + 1) * cols;
+    if (intact(c, u)) outline.lineTo(p[c].x, p[c].y);
+    else outline.moveTo(p[c].x, p[c].y);
+  }
+}
+
+startCamera();
+loadBgTexture(); // 底图（布料盖其上，掀起露出）
 
 (function update() {
   requestAnimationFrame(update);
@@ -457,13 +518,20 @@ class Cloth {
         i *= 2;
         mesh.vertices[i] = point.x;
         mesh.vertices[i + 1] = point.y;
+        // uvs 跟随物理点画布位置：布料像「透明窗口」显示该位置的全屏摄像头画面（与背景对齐）
+        mesh.uvs[i] = 1 - point.x / canvas.width; // 水平镜像
+        mesh.uvs[i + 1] = point.y / canvas.height;
       }
     });
 
     ctx.stroke();
 
+    // 布料白边轮廓（便于看出边界/选中）
+    if (outline) drawOutline(this);
+
     // 重建可撕裂 indices（撕裂渲染逻辑在 tearable.js）
     Tearable.rebuild(this, mesh);
+    if (mesh) mesh.dirty++; // uvs 每帧随物理点变化，触发 uvs 重传
 
     // 折叠检测：底边超过顶部锚定线 FOLD_RATIO → 折叠隐藏，显示拉手线
     if (!this.folded) {

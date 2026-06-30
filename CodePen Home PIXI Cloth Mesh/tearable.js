@@ -24,16 +24,24 @@
     // :param texture: PIXI.Texture（已加载）
     // :param cols: 横向点数 pointsX
     // :param rows: 纵向点数 pointsY
+    // :param mirror: 是否水平镜像贴图（摄像头自拍镜像用）
+    // :param uvRect: {u0,u1,v0,v1} 只取贴图该 uv 区域（布料显示全屏背景对应部分）
     // :return: PIXI.mesh.Mesh（drawMode=TRIANGLES）；vertices 由主循环每帧写入物理点坐标
-    createMesh(texture, cols, rows) {
+    createMesh(texture, cols, rows, mirror, uvRect) {
       const nVerts = cols * rows;
       const vertices = new Float32Array(nVerts * 2);
       const uvs = new Float32Array(nVerts * 2);
+      const u0 = uvRect ? uvRect.u0 : 0;
+      const u1 = uvRect ? uvRect.u1 : 1;
+      const v0 = uvRect ? uvRect.v0 : 0;
+      const v1 = uvRect ? uvRect.v1 : 1;
       for (let yy = 0; yy < rows; yy++) {
         for (let xx = 0; xx < cols; xx++) {
           const idx = (xx + yy * cols) * 2;
-          uvs[idx] = xx / (cols - 1);
-          uvs[idx + 1] = yy / (rows - 1);
+          let u = u0 + (u1 - u0) * (xx / (cols - 1)); // uvRect：只取贴图对应区域
+          if (mirror) u = 1 - u; // mirror 时水平翻转
+          uvs[idx] = u;
+          uvs[idx + 1] = v0 + (v1 - v0) * (yy / (rows - 1));
         }
       }
       const indices = new Uint16Array(nVerts * 6); // 预留，每帧重建实际内容
