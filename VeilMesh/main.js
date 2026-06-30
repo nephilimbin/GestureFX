@@ -34,6 +34,9 @@ let opts = {
   gesture: false, // 是否启用手势识别（捏合=左键拖拽，张开手掌=Ctrl+左键切割）
   pinchClose: 0.06, // 进入捏合阈值（拇指尖↔食指尖归一化距离 < 此值 = 按下拖拽）
   pinchOpen: 0.09, // 退出捏合阈值（> 此值 = 松开；滞回防抖，大于 pinchClose）
+  // 演示遮罩：把摄像头画面（全屏背景 + 布料贴图）涂成纯色，隐藏摄像头内容，其他功能不变
+  demoMask: false, // 开启后背景与布料都显示纯色（默认黑），物理/手势/撕裂/折叠照常
+  maskColor: '#000000', // 遮罩颜色
   saveLog() {
     if (!dbgLog.length) {
       console.log('日志为空，先操作再保存');
@@ -125,6 +128,16 @@ gestureToggle.onChange(async function (on) {
   }
 });
 
+// 演示遮罩：涂黑/涂色摄像头画面（背景 + 布料），隐藏摄像头内容，其他功能不变
+let demoToggle = gui.add(opts, 'demoMask').name('演示遮罩');
+let demoColor = gui.addColor(opts, 'maskColor').name('遮罩颜色');
+demoToggle.onChange((on) => applyDemoMask(on));
+demoColor.onChange((color) => {
+  opts.maskColor = color; // 同步（dat.GUI 可能给 string 或 number）
+  paintSolid(color);
+  if (opts.demoMask && bgCamera) bgCamera.tint = toHexNumber(color);
+});
+
 let canvas = document.createElement('canvas');
 let ctx = canvas.getContext('2d');
 document.body.appendChild(canvas);
@@ -213,6 +226,43 @@ function loadTexture() {
 
   // 按 z-order 重排（从下到上）：摄像头背景 < 底图 < 布料 < 白边 < 拉手
   reorderLayers();
+
+  // 重建后恢复演示遮罩（mesh 刚重建贴的是 cameraTexture，需重新换成纯色）
+  applyDemoMask(opts.demoMask);
+}
+
+// ── 演示遮罩：把摄像头画面（全屏背景 bgCamera + 布料 mesh）涂成纯色 ──
+// bgCamera 用 tint（Sprite，铺满/镜像不变）；mesh 换纯色 texture（物理/撕裂/折叠照常）。
+// 目的：演示时隐藏摄像头真实内容，其他功能完全不变。
+let solidCanvas = document.createElement('canvas');
+solidCanvas.width = solidCanvas.height = 4;
+let solidCtx = solidCanvas.getContext('2d');
+let solidTex = new PIXI.Texture(new PIXI.BaseTexture(solidCanvas));
+
+// dat.GUI addColor 的值可能是 string('#rrggbb') 或 number(0xrrggbb)，统一处理
+function toCssColor(c) {
+  return typeof c === 'number' ? '#' + (c >>> 0).toString(16).padStart(6, '0') : c;
+}
+function toHexNumber(c) {
+  return typeof c === 'string' ? parseInt(c.replace('#', ''), 16) : c >>> 0;
+}
+
+function paintSolid(color) {
+  solidCtx.fillStyle = toCssColor(color);
+  solidCtx.fillRect(0, 0, solidCanvas.width, solidCanvas.height);
+  solidTex.baseTexture.update(); // canvas 内容已变，触发重新上传纹理
+}
+paintSolid(opts.maskColor);
+
+function applyDemoMask(on) {
+  if (!bgCamera || !mesh) return; // 摄像头未就绪时跳过
+  if (on) {
+    bgCamera.tint = toHexNumber(opts.maskColor); // 背景染纯色（Sprite tint，铺满/镜像不变）
+    mesh.texture = solidTex; // 布料换纯色贴图（物理/撕裂/折叠照常）
+  } else {
+    bgCamera.tint = 0xffffff;
+    mesh.texture = cameraTexture;
+  }
 }
 
 // 启动摄像头：getUserMedia → <video> → VideoBaseTexture → loadTexture 建布料
