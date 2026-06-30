@@ -2,6 +2,7 @@ console.clear();
 
 let mesh;
 let cloth;
+let bgSprite = null; // 底层图（布料盖其上，掀开/撕裂/折叠处透出）
 let spacingX = 5;
 let spacingY = 5;
 let accuracy = 4;
@@ -12,6 +13,7 @@ const HANDLE_GRAB = 20; // 抓取拉手的垂直容差(px)
 
 let opts = {
   image: 'pic-4-3.png',
+  bgImage: 'pic-3-4.png',
   gravity: 200,
   friction: 0.99,
   bounce: 0.3,
@@ -54,12 +56,21 @@ let debugLog = gui.add(opts, 'debug').name('调试日志');
 let saveLogBtn = gui.add(opts, 'saveLog').name('保存日志');
 
 let image = gui.add(opts, 'image', {
-  Face: 'pic-4-3.png',
-  Water: 'https://picsum.photos/seed/water/400/400',
-  YellowCurtain: 'https://picsum.photos/seed/curtain/400/400',
-  Tunnel: 'https://picsum.photos/seed/tunnel/400/400',
-});
+  '人脸图(本地)': 'pic-4-3.png',
+  '水': 'https://picsum.photos/seed/water/400/400',
+  '黄帘': 'https://picsum.photos/seed/curtain/400/400',
+  '隧道': 'https://picsum.photos/seed/tunnel/400/400',
+}).name('布料图');
 image.onChange(loadTexture);
+
+let bgImage = gui.add(opts, 'bgImage', {
+  'Pic34(本地)': 'pic-3-4.png',
+  '人脸图(本地)': 'pic-4-3.png',
+  '水': 'https://picsum.photos/seed/water/400/400',
+  '黄帘': 'https://picsum.photos/seed/curtain/400/400',
+  '隧道': 'https://picsum.photos/seed/tunnel/400/400',
+}).name('底图');
+bgImage.onChange(loadBgTexture);
 
 let random = gui.add(opts, 'randomImage');
 let influence = gui.add(opts, 'mouseInfluence', 0, 200).step(1);
@@ -172,10 +183,51 @@ function loadTexture() {
     cloth = new Cloth(opts.pointsX - 1, opts.pointsY - 1, !opts.pinCorners);
 
     stage.addChild(mesh);
+
+    // 布料区域变化后，重设底图位置尺寸，并确保底图置底（在 mesh 之下）
+    if (bgSprite) {
+      layoutBg();
+      stage.setChildIndex(bgSprite, 0);
+    }
   });
 }
 
+// 加载底层图（布料盖其上；掀开/撕裂/折叠处透出底图）
+function loadBgTexture() {
+  console.log('loading bg texture', opts.bgImage);
+
+  // 用独立 BaseTexture（不走 Texture.fromImage 缓存）：
+  // 否则与布料图同 url 时会拿到同一个缓存 Texture，其 'update' 事件串扰
+  // 触发 loadTexture 重建 mesh+cloth，表现为布料抖动一次。
+  let img = new Image();
+  if (/^https?:/.test(opts.bgImage)) img.crossOrigin = 'anonymous'; // 在线图(picsum)跨域需要
+  img.onload = function () {
+    let tex = new PIXI.Texture(new PIXI.BaseTexture(img));
+    if (!bgSprite) {
+      bgSprite = new PIXI.Sprite(tex);
+      stage.addChild(bgSprite);
+    } else {
+      bgSprite.texture = tex;
+    }
+    if (cloth) layoutBg();
+    stage.setChildIndex(bgSprite, 0); // 始终置底，保证 mesh/handle 在其上
+  };
+  img.onerror = function () {
+    console.error('bg texture error');
+  };
+  img.src = opts.bgImage;
+}
+
+// 设置底图位置尺寸：左上对齐布料左上，宽=布料宽，高=顶部锚定线到画布底
+function layoutBg() {
+  if (!bgSprite || !cloth) return;
+  bgSprite.position.set(cloth.startX, cloth.startY);
+  bgSprite.width = cloth.clothX * spacingX;
+  bgSprite.height = canvas.height - cloth.startY;
+}
+
 loadTexture(opts.image);
+loadBgTexture();
 
 (function update() {
   requestAnimationFrame(update);
