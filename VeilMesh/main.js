@@ -30,6 +30,10 @@ let opts = {
   topRatio: 0.18,
   widthScale: 0.9,
   heightScale: 0.55,
+  // 手势识别（阶段 B）：开关 + 捏合/张开阈值
+  gesture: false, // 是否启用手势识别（捏合=左键拖拽，张开手掌=Ctrl+左键切割）
+  pinchClose: 0.06, // 进入捏合阈值（拇指尖↔食指尖归一化距离 < 此值 = 按下拖拽）
+  pinchOpen: 0.09, // 退出捏合阈值（> 此值 = 松开；滞回防抖，大于 pinchClose）
   saveLog() {
     if (!dbgLog.length) {
       console.log('日志为空，先操作再保存');
@@ -79,6 +83,47 @@ let heightScale = gui.add(opts, 'heightScale', 0.1, 1).step(0.01).name('高度�
 topRatio.onChange(loadTexture);
 widthScale.onChange(loadTexture);
 heightScale.onChange(loadTexture);
+
+// 手势识别开关（阶段 B：MediaPipe 手势代替鼠标左键，模块首次开启时懒加载）
+let gestureController = null;
+let gestureToggle = gui.add(opts, 'gesture').name('手势识别');
+gui.add(opts, 'pinchClose', 0.02, 0.2).step(0.01).name('捏合阈值');
+gui.add(opts, 'pinchOpen', 0.03, 0.25).step(0.01).name('松开阈值');
+gestureToggle.onChange(async function (on) {
+  if (on) {
+    if (!videoEl) {
+      console.warn('摄像头未就绪，无法启用手势识别');
+      opts.gesture = false;
+      gestureToggle.updateDisplay();
+      return;
+    }
+    try {
+      // 首次开启：动态加载 gesture.js（ES module）并建控制器，复用现有摄像头 videoEl
+      if (!gestureController) {
+        const mod = await import('./gesture.js');
+        gestureController = mod.createGestureController({
+          videoEl,
+          opts,
+          canvasW: () => canvas.width,
+          canvasH: () => canvas.height,
+          onDown: (x, y, button, ctrl) => applyPointerDown(x, y, button, ctrl),
+          onMove: (x, y, ctrl) => applyPointerMove(x, y, ctrl),
+          onUp: () => applyPointerUp(),
+        });
+      }
+      await gestureController.enable();
+      console.log('gesture enabled');
+    } catch (err) {
+      console.error('手势识别启动失败：', err);
+      opts.gesture = false;
+      gestureToggle.updateDisplay();
+    }
+  } else {
+    if (gestureController) gestureController.disable();
+    applyPointerUp(); // 兜底释放（清除可能的残留按下态）
+    console.log('gesture disabled');
+  }
+});
 
 let canvas = document.createElement('canvas');
 let ctx = canvas.getContext('2d');
@@ -629,15 +674,17 @@ function drawHandle(y) {
   handle.visible = true;
 }
 
-function pointerMove(e) {
-  let pointer = e.touches ? e.touches[0] : e;
-  mouse.ctrl = !e.touches && !!e.ctrlKey; // mousemove 持续刷新，捕捉拖拽中途按/松 Ctrl
-  mouse.px = mouse.x || pointer.clientX;
-  mouse.py = mouse.y || pointer.clientY;
-  mouse.x = pointer.clientX;
-  mouse.y = pointer.clientY;
+// ── 纯指针逻辑：鼠标和手势共用（行为一致，拖拽/切割/折叠/清理全部复用）──
+// 手势识别（gesture.js）把捏合/张开映射成「虚拟指针事件」回调下面三个函数，
+// 与鼠标走完全相同的路径 → 无需改物理层即可支持手势拖拽/切割/折叠。
+function applyPointerMove(x, y, ctrl) {
+  mouse.px = mouse.x || x;
+  mouse.py = mouse.y || y;
+  mouse.x = x;
+  mouse.y = y;
+  mouse.ctrl = !!ctrl;
 
-  // 折叠态下拉拉手线：跟随鼠标，超过 HANDLE_DROP 触发展开
+  // 折叠态下拉拉手线：跟随指针，超过 HANDLE_DROP 触发展开
   if (cloth && cloth.folded && handleGrabbing && mouse.down) {
     const dy = mouse.y - cloth.startY;
     if (dy > 0) {
@@ -650,15 +697,15 @@ function pointerMove(e) {
   }
 }
 
-function pointerDown(e) {
+function applyPointerDown(x, y, button, ctrl) {
   mouse.down = true;
-  mouse.button = e.touches ? 1 : e.which || e.button + 1;
-  pointerMove(e);
+  mouse.button = button;
+  applyPointerMove(x, y, ctrl);
   // 折叠态：靠近拉手线才视为抓住（下拉触发展开）
   handleGrabbing = !!(cloth && cloth.folded && Math.abs(mouse.y - cloth.startY) < HANDLE_GRAB);
 }
 
-function pointerUp(e) {
+function applyPointerUp() {
   mouse.down = false;
   mouse.px = null;
   mouse.py = null;
@@ -678,6 +725,25 @@ function pointerUp(e) {
     });
   }
   console.log('pointer up');
+}
+
+// ── DOM 鼠标/触摸薄封装：手势开启时让位（opts.gesture），交由 gesture.js 驱动 ──
+function pointerDown(e) {
+  if (opts.gesture) return; // 手势独占，鼠标让位
+  const pointer = e.touches ? e.touches[0] : e;
+  const button = e.touches ? 1 : e.which || e.button + 1;
+  applyPointerDown(pointer.clientX, pointer.clientY, button, !e.touches && !!e.ctrlKey);
+}
+
+function pointerMove(e) {
+  if (opts.gesture) return;
+  const pointer = e.touches ? e.touches[0] : e;
+  applyPointerMove(pointer.clientX, pointer.clientY, !e.touches && !!e.ctrlKey);
+}
+
+function pointerUp(e) {
+  if (opts.gesture) return;
+  applyPointerUp();
 }
 
 document.body.addEventListener('mousedown', pointerDown);
