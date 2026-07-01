@@ -35,8 +35,17 @@ let opts = {
   pinchClose: 0.06, // 进入捏合阈值（拇指尖↔食指尖归一化距离 < 此值 = 按下拖拽）
   pinchOpen: 0.09, // 退出捏合阈值（> 此值 = 松开；滞回防抖，大于 pinchClose）
   // 演示遮罩：把摄像头画面（全屏背景 + 布料贴图）涂成纯色，隐藏摄像头内容，其他功能不变
-  demoMask: false, // 开启后背景与布料都显示纯色（默认黑），物理/手势/撕裂/折叠照常
-  maskColor: '#000000', // 遮罩颜色
+  demoMask: false, // 开启后隐藏摄像头：有演示视频则播视频，否则纯色。物理/手势/撕裂/折叠照常
+  maskColor: '#000000', // 纯色遮罩颜色（无演示视频时用）
+  loadDemoVideo() {
+    // 选本地视频作为演示遮罩内容（替代摄像头画面）
+    demoVideoInput && demoVideoInput.click();
+  },
+  clearDemoVideo() {
+    // 清除演示视频，回到纯色遮罩（或关闭遮罩时的摄像头）
+    demoVideoTex = null;
+    if (opts.demoMask) applyDemoMask(true);
+  },
   saveLog() {
     if (!dbgLog.length) {
       console.log('日志为空，先操作再保存');
@@ -128,14 +137,17 @@ gestureToggle.onChange(async function (on) {
   }
 });
 
-// 演示遮罩：涂黑/涂色摄像头画面（背景 + 布料），隐藏摄像头内容，其他功能不变
+// 演示遮罩：隐藏摄像头内容（演示视频 > 纯色），其他功能不变
 let demoToggle = gui.add(opts, 'demoMask').name('演示遮罩');
-let demoColor = gui.addColor(opts, 'maskColor').name('遮罩颜色');
+let demoColor = gui.addColor(opts, 'maskColor').name('纯色遮罩');
+gui.add(opts, 'loadDemoVideo').name('选择演示视频…');
+gui.add(opts, 'clearDemoVideo').name('清除演示视频');
 demoToggle.onChange((on) => applyDemoMask(on));
 demoColor.onChange((color) => {
   opts.maskColor = color; // 同步（dat.GUI 可能给 string 或 number）
   paintSolid(color);
-  if (opts.demoMask && bgCamera) bgCamera.tint = toHexNumber(color);
+  // 仅纯色遮罩模式（无演示视频）才给背景染色
+  if (opts.demoMask && bgCamera && !demoVideoTex) bgCamera.tint = toHexNumber(color);
 });
 
 let canvas = document.createElement('canvas');
@@ -231,13 +243,38 @@ function loadTexture() {
   applyDemoMask(opts.demoMask);
 }
 
-// ── 演示遮罩：把摄像头画面（全屏背景 bgCamera + 布料 mesh）涂成纯色 ──
-// bgCamera 用 tint（Sprite，铺满/镜像不变）；mesh 换纯色 texture（物理/撕裂/折叠照常）。
-// 目的：演示时隐藏摄像头真实内容，其他功能完全不变。
+// ── 演示遮罩：隐藏摄像头真实内容，可用「演示视频」或「纯色」替代 ──
+// bgCamera（全屏背景）+ mesh（布料）都换成遮罩源；物理/手势/撕裂/折叠/白边照常。
 let solidCanvas = document.createElement('canvas');
 solidCanvas.width = solidCanvas.height = 4;
 let solidCtx = solidCanvas.getContext('2d');
 let solidTex = new PIXI.Texture(new PIXI.BaseTexture(solidCanvas));
+
+let demoVideoTex = null; // 演示视频 texture（选了本地视频后替代摄像头/纯色）
+let meshMirrorUv = true; // 布料 uvs 是否水平镜像（前置摄像头自拍镜像=true；演示视频=false）
+
+// 隐藏的文件选择器：选本地视频 → <video>(loop/muted) → VideoBaseTexture
+let demoVideoInput = document.createElement('input');
+demoVideoInput.type = 'file';
+demoVideoInput.accept = 'video/*';
+demoVideoInput.style.display = 'none';
+document.body.appendChild(demoVideoInput);
+demoVideoInput.addEventListener('change', function () {
+  const f = demoVideoInput.files && demoVideoInput.files[0];
+  if (!f) return;
+  const v = document.createElement('video');
+  v.src = URL.createObjectURL(f);
+  v.loop = true;
+  v.muted = true; // 自动播放策略要求
+  v.playsInline = true;
+  v.autoplay = true;
+  v.onloadeddata = function () {
+    v.play();
+    demoVideoTex = new PIXI.Texture(PIXI.VideoBaseTexture.fromVideo(v));
+    if (opts.demoMask) applyDemoMask(true); // 已开启则立即切到视频
+    console.log('演示视频已加载', v.videoWidth, 'x', v.videoHeight);
+  };
+});
 
 // dat.GUI addColor 的值可能是 string('#rrggbb') 或 number(0xrrggbb)，统一处理
 function toCssColor(c) {
@@ -256,12 +293,30 @@ paintSolid(opts.maskColor);
 
 function applyDemoMask(on) {
   if (!bgCamera || !mesh) return; // 摄像头未就绪时跳过
-  if (on) {
-    bgCamera.tint = toHexNumber(opts.maskColor); // 背景染纯色（Sprite tint，铺满/镜像不变）
-    mesh.texture = solidTex; // 布料换纯色贴图（物理/撕裂/折叠照常）
+  if (on && demoVideoTex) {
+    // 演示视频：背景 + 布料都贴视频，按视频尺寸铺满（普通视频不做自拍镜像）
+    bgCamera.tint = 0xffffff;
+    bgCamera.texture = demoVideoTex;
+    mesh.texture = demoVideoTex;
+    bgCamera.scale.set(canvas.width / demoVideoTex.width, canvas.height / demoVideoTex.height);
+    bgCamera.position.set(0, 0);
+    meshMirrorUv = false; // 布料 uvs 也不镜像，与背景一致
+  } else if (on) {
+    // 纯色遮罩：背景贴摄像头 texture 并 tint 染色，布料换纯色贴图
+    bgCamera.texture = cameraTexture;
+    bgCamera.scale.set(-canvas.width / cameraTexture.width, canvas.height / cameraTexture.height);
+    bgCamera.position.set(canvas.width, 0);
+    bgCamera.tint = toHexNumber(opts.maskColor);
+    mesh.texture = solidTex;
+    meshMirrorUv = true;
   } else {
+    // 关闭：恢复摄像头（前置摄像头自拍镜像）
+    bgCamera.texture = cameraTexture;
+    bgCamera.scale.set(-canvas.width / cameraTexture.width, canvas.height / cameraTexture.height);
+    bgCamera.position.set(canvas.width, 0);
     bgCamera.tint = 0xffffff;
     mesh.texture = cameraTexture;
+    meshMirrorUv = true;
   }
 }
 
@@ -613,8 +668,8 @@ class Cloth {
         i *= 2;
         mesh.vertices[i] = point.x;
         mesh.vertices[i + 1] = point.y;
-        // uvs 跟随物理点画布位置：布料像「透明窗口」显示该位置的全屏摄像头画面（与背景对齐）
-        mesh.uvs[i] = 1 - point.x / canvas.width; // 水平镜像
+        // uvs 跟随物理点画布位置：布料像「透明窗口」显示该位置的背景画面（与背景对齐）
+        mesh.uvs[i] = meshMirrorUv ? 1 - point.x / canvas.width : point.x / canvas.width; // 摄像头镜像 / 演示视频不镜像
         mesh.uvs[i + 1] = point.y / canvas.height;
       }
     });
