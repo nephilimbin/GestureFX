@@ -60,6 +60,8 @@ export function createPostfx(renderer, scene, camera) {
     composer.addPass(new OutputPass());
 
     function setBloom(v) { bloomPass.strength = v; }
+    function setBloomRadius(v) { bloomPass.radius = v; }
+    function setBloomThreshold(v) { bloomPass.threshold = v; }
 
-    return { composer, bloomPass, filmPass, setBloom };
+    return { composer, bloomPass, filmPass, setBloom, setBloomRadius, setBloomThreshold };
 }

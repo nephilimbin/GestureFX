@@ -12,7 +12,7 @@ import { setupUI, createFpsTracker } from './ui.js';
 
 // 引擎与后处理
 const { renderer, scene, camera, controls } = createEngine();
-const { composer, filmPass, setBloom } = createPostfx(renderer, scene, camera);
+const { composer, filmPass, setBloom, setBloomRadius, setBloomThreshold } = createPostfx(renderer, scene, camera);
 
 // 可视层（从中心光源向外）
 const coreGlow = createCoreGlow(scene);
@@ -31,6 +31,8 @@ const { setTheme } = createThemeApplier({
 setupUI({
     setTheme,
     setBloom,
+    setBloomRadius,
+    setBloomThreshold,
     setParticlesVisible: (on) => { particles.points.visible = on; },
     rebuildFibers: fibers.rebuild,
 });

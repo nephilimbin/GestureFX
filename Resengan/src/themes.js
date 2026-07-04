@@ -1,5 +1,7 @@
-// 主题配色：hsvRgb / THEMES / GLOW_COLORS / getColor / setTheme。
-// theme 为模块级状态，getColor 读它（fibers 每帧取色）；setTheme 由 main 装配的 applier 改它。
+// 主题配色：hsvRgb / THEMES / GLOW_COLORS / getColor / mainColor / setTheme。
+// theme 为模块级状态；getColor 读它（旧螺旋算法用，现 fibers 改用 mainColor）。
+// mainColor（B 方案）：圆环 fibers + 核心光球 coreGlow 共用的统一主色；
+//   setTheme 切主题时设为该主题核心色（GLOW_COLORS），颜色选择器可手动覆盖。
 // HSV 公式与原文件一字不改。
 import * as THREE from 'three';
 
@@ -44,7 +46,7 @@ export const THEMES = {
     }
 };
 
-// 中心光源在三主题下的颜色（独立于 THEMES.particle）
+// 中心光源在三主题下的颜色（独立于 THEMES.particle）；同时作为 mainColor 的主题预设。
 export const GLOW_COLORS = { spectral: 0x4488ff, inferno: 0xff6622, aether: 0x44ff88 };
 
 // 当前主题（模块级，getColor 读取）
@@ -52,14 +54,24 @@ let theme = 'inferno';
 export function getTheme() { return theme; }
 export function getColor(hue, lv) { return THEMES[theme].getColor(hue, lv); }
 
-// 由 main 装配时注入 scene / 粒子材质 / 中心光源材质，返回 setTheme 切换配色。
+// 主色（B 方案）：圆环 fibers + 核心光球 coreGlow 共用，统一主色。
+// setTheme 切主题时设为 GLOW_COLORS[t]；颜色选择器（UI）可手动覆盖。
+function hexToRgb(hex) {
+    return [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
+}
+let mainColor = hexToRgb(GLOW_COLORS[theme]);   // 默认 = 当前主题（inferno）核心色
+export function getMainColor() { return mainColor; }
+export function setMainColor(rgb) { mainColor = rgb; }
+
+// 由 main 装配时注入 scene / 粒子材质，返回 setTheme（切 fog/粒子 + 主色预设）。
+// glowMat 不再在此设色：coreGlow 每帧用 mainColor 覆盖（B 方案统一）。参数保留以兼容 main 调用。
 export function createThemeApplier({ scene, particleMat, glowMat }) {
     function setTheme(t) {
         theme = t;
         const cfg = THEMES[t];
         scene.fog.color.setHex(cfg.fog);
         particleMat.uniforms.uColor.value.setHex(cfg.particle);
-        glowMat.uniforms.uColor.value.setHex(GLOW_COLORS[t]);
+        setMainColor(hexToRgb(GLOW_COLORS[t]));   // 主色 = 该主题核心色（圆环+核心统一）
     }
     setTheme(theme); // 初始化为默认主题（inferno）
     return { setTheme };

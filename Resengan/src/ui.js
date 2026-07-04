@@ -1,23 +1,24 @@
-// UI 控件：全局（Palette/Bloom/Particles）+ 每层独立（折叠面板 L1-L5，数据驱动自 layers）。
-// 层面板由 layers 数组动态生成，事件委托到 #layerPanels。
-// 滑块改 layers[li].xxx；density 变触发 rebuildFibers（顶点数变），其余即时（fibers 每帧读）。
-import { layers } from './params.js';
+// UI 控件：全局（Palette/Color/Bloom strength/Particles）+ 折叠面板（Ring/Core/Bloom）。
+// Ring=环线(layers), Core=中心光源(coreConfig), Bloom=泛光 radius/threshold。
+// 颜色版（B 方案）：选色 → setMainColor → 圆环+核心统一主色。
+import { layers, coreConfig } from './params.js';
+import { setMainColor } from './themes.js';
 
-export function setupUI({ setTheme, setBloom, setParticlesVisible, rebuildFibers }) {
-    // 主题切换
+export function setupUI({ setTheme, setBloom, setBloomRadius, setBloomThreshold, setParticlesVisible, rebuildFibers }) {
+    // 主题切换（预设：setTheme 同时设主色为该主题核心色 → 圆环+核心统一）
     document.querySelectorAll('.btn').forEach(b => {
         b.addEventListener('click', e => {
             document.querySelectorAll('.btn').forEach(x => x.classList.remove('active'));
             e.target.classList.add('active');
             setTheme(e.target.dataset.t);
+            const colorEl = document.getElementById('colorPicker');
+            if (colorEl) colorEl.value = '#' + GLOW_HEX[e.target.dataset.t];
         });
     });
 
-    // Bloom → 泛光强度
-    document.getElementById('bloom').addEventListener('input', e => {
-        const v = parseFloat(e.target.value);
-        setBloom(v);
-        document.getElementById('bloomVal').textContent = v.toFixed(1);
+    // 颜色版（B 方案）：圆环 + 核心统一主色
+    document.getElementById('colorPicker').addEventListener('input', e => {
+        setMainColor(hexToRgb(e.target.value));
     });
 
     // Particles 开关
@@ -29,97 +30,105 @@ export function setupUI({ setTheme, setBloom, setParticlesVisible, rebuildFibers
         setParticlesVisible(on);
     });
 
-    // 纤维层：由 layers 动态生成面板
-    buildLayerPanels(rebuildFibers);
+    // 折叠面板：Ring / Core / Bloom
+    buildPanels(rebuildFibers, setBloomRadius, setBloomThreshold);
 }
 
-// 由 layers 生成每层面板（单一数据源：layers 改默认值/层数，UI 自动跟随）
-function buildLayerPanels(rebuildFibers) {
-    const root = document.getElementById('layerPanels');
+// 主题预设色（hex 字符串，用于同步颜色选择器显示）
+const GLOW_HEX = { spectral: '#4488ff', inferno: '#ff6622', aether: '#44ff88' };
+
+// 生成 Ring / Core / Bloom 三面板，事件委托到 #panels
+function buildPanels(rebuildFibers, setBloomRadius, setBloomThreshold) {
+    const root = document.getElementById('panels');
     root.innerHTML = '';
+    const L = layers[0];
 
-    layers.forEach((L, li) => {
-        const panel = document.createElement('div');
-        panel.className = 'layer-panel';
-        panel.dataset.layer = li;
-        panel.innerHTML = `
-            <div class="layer-head">
-                <span class="layer-title">Layer ${li + 1}</span>
-                <span class="layer-vis ${L.visible ? 'active' : ''}" data-layer="${li}">${L.visible ? 'ON' : 'OFF'}</span>
-                <span class="caret">▾</span>
-            </div>
+    root.innerHTML = `
+        <div class="layer-panel open" data-panel="ring">
+            <div class="layer-head"><span class="layer-title">Ring</span><span class="caret">▾</span></div>
             <div class="layer-body">
-                <div class="slider-group">
-                    <div class="slider-label">Density <span data-val="density">${L.density}</span></div>
-                    <input type="range" min="4" max="32" value="${L.density}" step="1" data-layer="${li}" data-param="density">
-                </div>
-                <div class="slider-group">
-                    <div class="slider-label">Pulse <span data-val="pulseSpeed">${L.pulseSpeed.toFixed(1)}</span></div>
-                    <input type="range" min="0.5" max="8" value="${L.pulseSpeed}" step="0.1" data-layer="${li}" data-param="pulseSpeed">
-                </div>
-                <div class="slider-group">
-                    <div class="slider-label">Radius <span data-val="radius">${L.radius.toFixed(2)}</span></div>
-                    <input type="range" min="0.3" max="3" value="${L.radius}" step="0.05" data-layer="${li}" data-param="radius">
-                </div>
-                <div class="slider-group">
-                    <div class="slider-label">Sparks</div>
-                    <div class="toggle-row">
-                        <div class="toggle ${L.spark ? 'active' : ''}" data-layer="${li}" data-param="spark">${L.spark ? 'ON' : 'OFF'}</div>
-                    </div>
+                ${slider('Density', 'density', L.density, 4, 360, 1)}
+                ${slider('Pulse', 'pulseSpeed', L.pulseSpeed.toFixed(1), 0.5, 30, 0.1)}
+                ${slider('Radius', 'radius', L.radius.toFixed(2), 0.3, 3, 0.05)}
+                ${slider('Particles/Ring', 'ringTurns', L.ringTurns, 1, 16, 1)}
+                <div class="slider-group"><div class="slider-label">Sparks</div>
+                    <div class="toggle-row"><div class="toggle ${L.spark ? 'active' : ''}" data-param="spark">${L.spark ? 'ON' : 'OFF'}</div></div>
                 </div>
             </div>
-        `;
-        root.appendChild(panel);
-    });
+        </div>
+        <div class="layer-panel" data-panel="core">
+            <div class="layer-head"><span class="layer-title">Core</span><span class="caret">▾</span></div>
+            <div class="layer-body">
+                ${slider('Size', 'size', coreConfig.size.toFixed(2), 0.1, 1.5, 0.05, 'core')}
+                ${slider('Brightness', 'bright', coreConfig.bright.toFixed(2), 0, 2, 0.05, 'core')}
+            </div>
+        </div>
+        <div class="layer-panel open" data-panel="bloom">
+            <div class="layer-head"><span class="layer-title">Bloom</span><span class="caret">▾</span></div>
+            <div class="layer-body">
+                ${slider('Strength', 'bloomStrength', '1.4', 0, 3, 0.1, 'bloom')}
+                ${slider('Radius', 'bloomRadius', '0.55', 0, 2, 0.05, 'bloom')}
+                ${slider('Threshold', 'bloomThreshold', '0.18', 0, 1, 0.01, 'bloom')}
+            </div>
+        </div>
+    `;
 
-    // 点击委托：显隐 / Sparks / 折叠
+    // 点击委托：Sparks 开关 / 折叠
     root.addEventListener('click', e => {
-        const vis = e.target.closest('.layer-vis');
-        if (vis) {
-            const li = parseInt(vis.dataset.layer);
-            const on = !layers[li].visible;
-            layers[li].visible = on;
-            vis.classList.toggle('active', on);
-            vis.textContent = on ? 'ON' : 'OFF';
-            return;
-        }
         const tog = e.target.closest('.toggle[data-param="spark"]');
         if (tog) {
-            const li = parseInt(tog.dataset.layer);
-            const on = !layers[li].spark;
-            layers[li].spark = on;
+            const on = !L.spark;
+            L.spark = on;
             tog.classList.toggle('active', on);
             tog.textContent = on ? 'ON' : 'OFF';
             return;
         }
         const head = e.target.closest('.layer-head');
-        if (head) {
-            head.parentElement.classList.toggle('open');
-            return;
-        }
+        if (head) { head.parentElement.classList.toggle('open'); return; }
     });
 
-    // 滑块委托：density → rebuild，pulseSpeed/radius 即时
+    // 滑块委托：按 data-target 分发（ring 省略 / core / bloom）
     root.addEventListener('input', e => {
         const rng = e.target.closest('input[type=range]');
         if (!rng) return;
-        const li = parseInt(rng.dataset.layer);
+        const target = rng.dataset.target;        // undefined=ring
         const param = rng.dataset.param;
         const val = parseFloat(rng.value);
-        if (param === 'density') {
-            layers[li].density = parseInt(rng.value);
-            rebuildFibers();
-        } else if (param === 'pulseSpeed') {
-            layers[li].pulseSpeed = val;
-        } else if (param === 'radius') {
-            layers[li].radius = val;
-        }
         const valEl = rng.closest('.slider-group').querySelector('[data-val]');
-        if (valEl) {
-            valEl.textContent = param === 'density' ? parseInt(rng.value)
-                : param === 'radius' ? val.toFixed(2) : val.toFixed(1);
+
+        if (target === 'core') {
+            if (param === 'size') coreConfig.size = val;
+            else if (param === 'bright') coreConfig.bright = val;
+            if (valEl) valEl.textContent = val.toFixed(2);
+        } else if (target === 'bloom') {
+            if (param === 'bloomStrength') setBloom(val);
+            else if (param === 'bloomRadius') setBloomRadius(val);
+            else if (param === 'bloomThreshold') setBloomThreshold(val);
+            if (valEl) valEl.textContent = (param === 'bloomStrength') ? val.toFixed(1) : val.toFixed(2);
+        } else {   // ring
+            if (param === 'density') { L.density = parseInt(rng.value); rebuildFibers(); }
+            else if (param === 'pulseSpeed') L.pulseSpeed = val;
+            else if (param === 'radius') L.radius = val;
+            else if (param === 'ringTurns') L.ringTurns = parseInt(rng.value);
+            if (valEl) {
+                valEl.textContent = (param === 'density' || param === 'ringTurns') ? parseInt(rng.value)
+                    : param === 'radius' ? val.toFixed(2) : val.toFixed(1);
+            }
         }
     });
+}
+
+// 滑块 HTML（target 省略=ring）
+function slider(label, param, val, min, max, step, target) {
+    const t = target ? ` data-target="${target}"` : '';
+    return `<div class="slider-group"><div class="slider-label">${label} <span data-val="${param}">${val}</span></div>
+        <input type="range" min="${min}" max="${max}" value="${val}" step="${step}" data-param="${param}"${t}></div>`;
+}
+
+// #rrggbb → [r,g,b]（0-1），供颜色版。
+function hexToRgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
 // FPS：返回 { tick }，主循环每帧调用一次。

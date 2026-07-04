@@ -1,6 +1,8 @@
 // 第 1 层（中心）：中心光源 —— BackSide 菲涅尔发光球。
-// shader 与原文件一字不改；update 合并了原 animate 里的 uTime/scale 更新。
+// update 每帧用 mainColor 覆盖 uColor（B 方案），读 coreConfig 控制 size/bright（Core 面板）。
 import * as THREE from 'three';
+import { getMainColor } from '../themes.js';
+import { coreConfig } from '../params.js';
 
 export function createCoreGlow(scene) {
     const glowGeo = new THREE.SphereGeometry(0.6, 32, 32);
@@ -9,6 +11,7 @@ export function createCoreGlow(scene) {
         uniforms: {
             uColor: { value: new THREE.Color(0xff6622) },
             uTime: { value: 0 },
+            uPulse: { value: coreConfig.bright },   // 亮度乘数（Core 面板 Brightness 控制）
         },
         vertexShader: `
         varying vec3 vNormal; varying vec3 vPos;
@@ -19,11 +22,11 @@ export function createCoreGlow(scene) {
         }
       `,
         fragmentShader: `
-        uniform vec3 uColor; uniform float uTime;
+        uniform vec3 uColor; uniform float uTime; uniform float uPulse;
         varying vec3 vNormal; varying vec3 vPos;
         void main(){
           float intensity = pow(0.65 - dot(vNormal, vec3(0,0,1.0)), 2.5);
-          float pulse = 0.8 + 0.2 * sin(uTime * 1.5);
+          float pulse = uPulse;   // 亮度乘数（原固定 0.8，现 Core 面板控制；已去呼吸）
           gl_FragColor = vec4(uColor * intensity * pulse * 0.5, intensity * 0.35);
         }
       `
@@ -33,7 +36,10 @@ export function createCoreGlow(scene) {
 
     function update(t) {
         glowMat.uniforms.uTime.value = t;
-        const gs = 0.5 + 0.15 * Math.sin(t * 1.2);
+        const [r, g, b] = getMainColor();            // 核心色 = 主色（B 方案，与圆环统一）
+        glowMat.uniforms.uColor.value.setRGB(r, g, b);
+        glowMat.uniforms.uPulse.value = coreConfig.bright;   // 亮度（Core 面板）
+        const gs = coreConfig.size;                          // 尺寸（Core 面板）
         glowMesh.scale.setScalar(gs);
     }
 
