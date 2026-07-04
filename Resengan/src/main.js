@@ -8,6 +8,7 @@ import { createCoreGlow } from './layers/coreGlow.js';
 import { createFibers } from './layers/fibers.js';
 import { createCages } from './layers/cages.js';
 import { createParticles } from './layers/particles.js';
+import { createBlades } from './layers/blades.js';
 import { setupUI, createFpsTracker } from './ui.js';
 
 // 引擎与后处理
@@ -19,6 +20,7 @@ const coreGlow = createCoreGlow(scene);
 const fibers = createFibers(scene);
 // const cages = createCages(scene); // [临时隐藏] 双层笼子，确认后恢复
 const particles = createParticles(scene);
+const blades = createBlades(scene);
 
 // 主题（注入 scene + 粒子材质 + 中心光源材质）
 const { setTheme } = createThemeApplier({
@@ -52,6 +54,7 @@ function animate() {
     fibers.update(t);
     // particles.update(t); // [临时隐藏] 浮游粒子
     coreGlow.update(t);
+    blades.update(t);
     // cages.update(t); // [临时隐藏] 双层笼子
 
     filmPass.uniforms.uTime.value = t;

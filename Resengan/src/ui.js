@@ -1,7 +1,7 @@
 // UI 控件：全局（Palette/Color/Bloom strength/Particles）+ 折叠面板（Ring/Core/Bloom）。
 // Ring=环线(layers), Core=中心光源(coreConfig), Bloom=泛光 radius/threshold。
 // 颜色版（B 方案）：选色 → setMainColor → 圆环+核心统一主色。
-import { layers, coreConfig } from './params.js';
+import { layers, coreConfig, bladesConfig } from './params.js';
 import { setMainColor } from './themes.js';
 
 export function setupUI({ setTheme, setBloom, setBloomRadius, setBloomThreshold, setParticlesVisible, rebuildFibers }) {
@@ -71,6 +71,15 @@ function buildPanels(rebuildFibers, setBloomRadius, setBloomThreshold) {
                 ${slider('Threshold', 'bloomThreshold', '0.18', 0, 1, 0.01, 'bloom')}
             </div>
         </div>
+        <div class="layer-panel" data-panel="blades">
+            <div class="layer-head"><span class="layer-title">Blades</span><span class="caret">▾</span></div>
+            <div class="layer-body">
+                ${slider('Speed', 'speed', bladesConfig.speed.toFixed(2), -100, 100, 0.1, 'blades')}
+                ${slider('Width', 'width', bladesConfig.width.toFixed(2), 0.2, 8, 0.1, 'blades')}
+                ${slider('Length', 'length', bladesConfig.length.toFixed(2), 0.2, 8, 0.1, 'blades')}
+                ${slider('Opacity', 'opacity', bladesConfig.opacity.toFixed(2), 0, 1, 0.05, 'blades')}
+            </div>
+        </div>
     `;
 
     // 点击委托：Sparks 开关 / 折叠
@@ -105,6 +114,12 @@ function buildPanels(rebuildFibers, setBloomRadius, setBloomThreshold) {
             else if (param === 'bloomRadius') setBloomRadius(val);
             else if (param === 'bloomThreshold') setBloomThreshold(val);
             if (valEl) valEl.textContent = (param === 'bloomStrength') ? val.toFixed(1) : val.toFixed(2);
+        } else if (target === 'blades') {
+            if (param === 'speed') bladesConfig.speed = val;
+            else if (param === 'width') bladesConfig.width = val;
+            else if (param === 'length') bladesConfig.length = val;
+            else if (param === 'opacity') bladesConfig.opacity = val;
+            if (valEl) valEl.textContent = val.toFixed(2);
         } else {   // ring
             if (param === 'density') { L.density = parseInt(rng.value); rebuildFibers(); }
             else if (param === 'pulseSpeed') L.pulseSpeed = val;
