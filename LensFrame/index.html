@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LensFrame — 多区域手势取景框滤镜</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- dat.GUI：右侧滤镜控制面板（必须在 main.js 之前加载，提供 window.dat） -->
+  <script src="https://cdn.jsdelivr.net/npm/dat.gui@0.7.9/build/dat.gui.min.js"></script>
+</head>
+
+<body>
+  <!-- 底层原始摄像头（全屏铺满，前置镜像） -->
+  <video id="cam" playsinline muted></video>
+
+  <!-- 取景框容器层：由 main.js 按 REGION_DEFS 动态填充多个 .viewport -->
+  <div id="layers"></div>
+
+  <!-- 取景框描边/角标绘制层（不受 clip-path 裁剪） -->
+  <canvas id="frame"></canvas>
+
+  <!-- HUD 角标（跟随区域1） -->
+  <div id="hud">
+    <span id="rec"><i></i>REC</span>
+    <span id="time">00:00</span>
+    <span class="tag" id="tagTR">FILM · 24</span>
+    <span class="tag" id="tagBL">16 : 9</span>
+  </div>
+
+  <div id="status">初始化…</div>
+  <div id="hint">举起两只手 · 张开任意两根手指</div>
+
+  <script type="module" src="main.js"></script>
+</body>
+
+</html>
