@@ -1,0 +1,228 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  font-family: 'SF Mono', 'Menlo', 'Courier New', monospace;
+  cursor: default;
+}
+
+/* 底层原始摄像头（全屏铺满，前置镜像） */
+#cam {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+/* 取景框容器（多实例 class）：clip-path 由 main.js 每帧更新 */
+.viewport {
+  position: fixed;
+  inset: 0;
+  clip-path: polygon(0 0, 0 0, 0 0, 0 0); /* 退化点，opacity:0 时不可见 */
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+}
+.viewport.show {
+  opacity: 1;
+}
+
+/* 滤镜视频副本：同一路流，filter 由 JS 按所选滤镜设置（GPU 加速） */
+.camFx {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1); /* 与底层同向镜像，像素对齐 */
+}
+/* canvas 滤镜渲染层（像素化等逐帧像素处理），仅 canvas 滤镜时显示 */
+.fxCanvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: scaleX(-1);
+  display: none;
+}
+
+/* 四角暗角 vignette */
+.vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 42%, rgba(20, 8, 0, 0.7) 100%);
+}
+
+/* 横向扫描线（胶片划痕感） */
+.scanlines {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.14) 0 1px,
+    transparent 1px 3px
+  );
+  mix-blend-mode: multiply;
+  opacity: 0.5;
+}
+
+/* 胶片颗粒：SVG feTurbulence 噪点 + 平移动画 */
+.grain {
+  position: absolute;
+  inset: -50%;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.14;
+  mix-blend-mode: overlay;
+  animation: grain 0.45s steps(5) infinite;
+}
+@keyframes grain {
+  0% { transform: translate(0, 0); }
+  20% { transform: translate(-5%, 3%); }
+  40% { transform: translate(4%, -3%); }
+  60% { transform: translate(-3%, 4%); }
+  80% { transform: translate(3%, -2%); }
+  100% { transform: translate(-2%, 3%); }
+}
+
+/* 渐变叠加层（渐变滤镜用） */
+.grad1 {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, rgba(255, 140, 60, 0.4) 0%, rgba(255, 70, 140, 0.3) 50%, rgba(110, 40, 160, 0.35) 100%);
+  mix-blend-mode: screen;
+}
+.grad2 {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(0, 180, 200, 0.35) 0%, rgba(0, 0, 0, 0) 50%, rgba(255, 120, 40, 0.35) 100%);
+  mix-blend-mode: soft-light;
+}
+
+/* 取景框描边 canvas */
+#frame {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* HUD 角标层（跟随区域1，定位到其包围盒四角） */
+#hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  color: #f5ede0;
+  font-size: 14px;
+  letter-spacing: 1px;
+}
+#hud > * {
+  position: absolute;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+#rec {
+  transform: translate(10px, 8px);
+}
+#rec i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff3b30;
+  margin-right: 6px;
+  vertical-align: middle;
+  box-shadow: 0 0 6px rgba(255, 59, 48, 0.8);
+  animation: blink 1s infinite;
+}
+@keyframes blink {
+  50% { opacity: 0.2; }
+}
+#time {
+  transform: translate(calc(-100% - 10px), -100%);
+}
+.tag {
+  font-size: 11px;
+  opacity: 0;
+}
+#tagTR {
+  transform: translate(calc(-100% - 10px), 8px);
+}
+#tagBL {
+  transform: translate(10px, -100%);
+}
+
+/* 顶部状态条 */
+#status {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #fff;
+  font-size: 15px;
+  background: rgba(0, 0, 0, 0.55);
+  padding: 8px 16px;
+  border-radius: 20px;
+  backdrop-filter: blur(6px);
+  z-index: 10;
+  max-width: 90%;
+  text-align: center;
+}
+#status.err {
+  color: #ff8a80;
+  background: rgba(60, 0, 0, 0.65);
+}
+
+/* 引导提示 */
+#hint {
+  position: fixed;
+  left: 50%;
+  bottom: 9%;
+  transform: translateX(-50%);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 15px;
+  background: rgba(0, 0, 0, 0.42);
+  padding: 9px 18px;
+  border-radius: 22px;
+  backdrop-filter: blur(6px);
+  transition: opacity 0.35s ease;
+  white-space: nowrap;
+  z-index: 10;
+}
+#hint b {
+  color: #ffd28a;
+}
+#hint.hide {
+  opacity: 0;
+}
+
+/* 可拖拽的 GUI 容器（autoPlace:false，由自定义 wrap 定位，顶部手柄拖动） */
+.gui-wrap {
+  position: fixed;
+  top: 16px;
+  right: 0;
+  z-index: 100;
+}
+.gui-drag {
+  height: 22px;
+  background: #1a1a1a;
+  color: #888;
+  font-size: 11px;
+  line-height: 22px;
+  text-align: center;
+  cursor: grab;
+  letter-spacing: 1px;
+  user-select: none;
+}
+.gui-drag:active {
+  cursor: grabbing;
+}
